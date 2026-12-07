@@ -2,7 +2,7 @@
 
 두 아이의 하루를 매일 기록하는 설치형 웹앱(PWA)입니다.
 처음 열 때 아이들의 이름과 생일을 적으면, 그 정보는 **휴대폰 안에만** 저장됩니다. 코드에는 어떤 아이의 정보도 들어 있지 않습니다.
-주소: https://eseraice.github.io/yuljae/
+주소: https://eseraice.github.io/yuljae/ (영어판 Little Days: https://eseraice.github.io/little-days/)
 
 ## 할 수 있는 일
 - **오늘** 탭: 날마다 첫째의 하루, 둘째의 하루, 두 아이 함께 카드가 나옵니다.
