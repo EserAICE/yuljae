@@ -2,7 +2,7 @@
   "id": "/yuljae/",
   "name": "아이 하루 · 육아 다이어리",
   "short_name": "아이 하루",
-  "description": "두 아이의 하루를 사진·동영상과 함께 매일 기록하는 육아 다이어리",
+  "description": "아이들의 하루를 사진·동영상과 함께 매일 기록하는 육아 다이어리",
   "lang": "ko",
   "start_url": "./#today",
   "scope": "./",
