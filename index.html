@@ -110,6 +110,15 @@ img[src=""]{visibility:hidden}
 .kidrow{border-left:4px solid var(--c);padding:2px 0 2px 12px;margin:14px 0 4px}
 .kidrow .lbl{margin:0 0 2px;color:var(--c)}
 .kidrow .fld{margin:6px 0}
+.pn{margin:10px 16px 0;padding:10px 12px;border-radius:14px;background:var(--bg);border-left:3px solid var(--c)}
+.pn b{display:block;font-size:12px;color:var(--c)}
+.pn .pq{display:block;font-size:12px;color:var(--mute)}
+.pn p{margin:2px 0 0;white-space:pre-wrap;font-size:15px;line-height:1.7}
+.who{font-size:12px;font-weight:700;color:var(--c);padding:10px 16px 0}
+.mt .by{font-size:12px;color:var(--mute);margin-top:4px}
+.sb{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 10px;border-radius:16px;background:var(--chip);font-size:12px;color:var(--ink);flex:none}
+.sb svg{width:16px;height:16px}
+.sb i{width:7px;height:7px;border-radius:50%;background:var(--c)}
 /* chips */
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
 .chip{height:36px;padding:0 14px;border-radius:18px;background:var(--paper);box-shadow:inset 0 0 0 1px var(--rule);font-size:14px;display:inline-flex;align-items:center;gap:6px}
@@ -278,13 +287,15 @@ const I={
  search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
  box:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>',
  dl:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M5 21h14"/></svg>',
+ cloud:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.3 12 3.5 3.5 0 0 0 6.5 19z"/></svg>',
+ fam:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="7" r="3"/><circle cx="17" cy="8" r="2.5"/><path d="M2 21v-1a6 6 0 0 1 12 0v1M14 21v-.5a4.5 4.5 0 0 1 8 0v.5"/></svg>',
  phone:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>'
 };
 
 /* ---------- 저장소 (휴대폰 안 IndexedDB) ---------- */
 let db;
-function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('yuljae',1);
-  r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('media',{keyPath:'id'});d.createObjectStore('moments',{keyPath:'id'}).createIndex('date','date');d.createObjectStore('days',{keyPath:'date'});d.createObjectStore('kv')};
+function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('yuljae',2);
+  r.onupgradeneeded=()=>{const d=r.result,has=n=>d.objectStoreNames.contains(n);if(!has('media'))d.createObjectStore('media',{keyPath:'id'});if(!has('moments'))d.createObjectStore('moments',{keyPath:'id'}).createIndex('date','date');if(!has('days'))d.createObjectStore('days',{keyPath:'date'});if(!has('kv'))d.createObjectStore('kv');if(!has('notes'))d.createObjectStore('notes',{keyPath:'id'})};
   r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 function tx(store,mode,fn){return new Promise((res,rej)=>{const t=db.transaction(store,mode);let out;const r=fn(t.objectStore(store));if(r)r.onsuccess=()=>out=r.result;t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error||new Error('저장 공간이 부족할 수 있어요'))})}
 const dbAll=s=>tx(s,'readonly',o=>o.getAll());
@@ -293,12 +304,17 @@ const dbDel=(s,k)=>tx(s,'readwrite',o=>o.delete(k));
 const dbGet=(s,k)=>tx(s,'readonly',o=>o.get(k));
 
 /* 메모리 사본 */
-let moments=[],days=new Map(),media=new Map(),settings={};
+let moments=[],days=new Map(),media=new Map(),settings={},notes=new Map(),tombs=new Map(),sync={};
+const meId=()=>settings.me?.id;
+const noteId=(d,k,by)=>`${d}_${k}_${by}`;
+const myNote=(d,k)=>notes.get(noteId(d,k,meId()));
+const otherNotes=(d,k)=>[...notes.values()].filter(n=>n.date===d&&n.kid===k&&n.by!==meId()&&n.text?.trim()).sort((a,b)=>a.upd-b.upd);
+function who(id){return id===meId()?(settings.me?.name||'나'):(settings.members?.[id]?.name||'가족')}
 const urls=new Map();
-function murl(id,thumb){const m=media.get(id);if(!m)return '';const key=id+(thumb?':t':'');if(!urls.has(key)){const b=thumb?(m.thumb||(m.kind==='image'?m.blob:null)):m.blob;if(!b)return '';urls.set(key,URL.createObjectURL(b))}return urls.get(key)}
+function murl(id,thumb){const m=media.get(id);if(!m)return '';if(!thumb&&!m.blob){fetchFull(id);return m.kind==='image'?murl(id,true):''}const key=id+(thumb?':t':'');if(!urls.has(key)){const b=thumb?(m.thumb||(m.kind==='image'?m.blob:null)):m.blob;if(!b)return '';urls.set(key,URL.createObjectURL(b))}return urls.get(key)}
 function dropUrls(id){for(const k of [id,id+':t'])if(urls.has(k)){URL.revokeObjectURL(urls.get(k));urls.delete(k)}}
 const momentsOn=d=>moments.filter(m=>m.date===d).sort((a,b)=>a.at-b.at);
-function hasOn(d){const s=new Set();const dy=days.get(d);if(dy)for(const k of ORDER)if(dy[k]?.text?.trim())s.add(k);for(const m of moments)if(m.date===d)s.add(m.kid);return s}
+function hasOn(d){const s=new Set();for(const n of notes.values())if(n.date===d&&n.text?.trim())s.add(n.kid);for(const m of moments)if(m.date===d)s.add(m.kid);return s}
 
 /* ---------- 상태와 화면 전환 ---------- */
 let cur=today(),view='today',cueShift={},albumF='all',storyQ='',storyN=40;
@@ -310,12 +326,12 @@ function goDay(d){cur=d<firstBirth()?firstBirth():d>today()?today():d;if(view!==
 
 function renderBar(){
   const b=$('#bar');
-  if(view!=='today'){b.innerHTML=`<div class="r1"><div class="brand"><img src="icon-192.png" alt=""><span style="overflow:hidden;text-overflow:ellipsis">${esc(brand())}</span></div></div><div class="hd"><h1>${{album:'앨범',stories:'우리의 이야기',settings:'설정'}[view]||'반가워요'}</h1></div>`;return}
+  if(view!=='today'){b.innerHTML=`<div class="r1"><div class="brand"><img src="icon-192.png" alt=""><span style="overflow:hidden;text-overflow:ellipsis">${esc(brand())}</span></div>${badge()}</div><div class="hd"><h1>${{album:'앨범',stories:'우리의 이야기',settings:'설정'}[view]||'반가워요'}</h1></div>`;return}
   const t=today(),ages=bornKids(cur).map(k=>k.id).map(k=>`<span class="age" style="--c:${KIDS[k].c}"><i></i>${KIDS[k].name} ${ageOf(KIDS[k].birth,cur)} · ${dayN(KIDS[k].birth,cur).toLocaleString()}일째</span>`).join('');
   let strip='';const end=addD(cur,4)>t?t:addD(cur,4);
   for(let i=20;i>=0;i--){const d=addD(end,-i);if(d<firstBirth())continue;const dd=pd(d),h=hasOn(d);
     strip+=`<button data-act="day" data-d="${d}" class="${d===cur?'on':''} ${d===t?'td':''}" aria-label="${fmtLong(d)}"><small>${WD[dd.getDay()]}</small>${dd.getDate()}<span class="dots">${ORDER.filter(k=>h.has(k)).map(k=>`<i style="--c:${KIDS[k].c}"></i>`).join('')}</span></button>`}
-  b.innerHTML=`<div class="r1"><div class="brand"><img src="icon-192.png" alt=""><span style="overflow:hidden;text-overflow:ellipsis">${esc(brand())}</span></div>
+  b.innerHTML=`<div class="r1"><div class="brand"><img src="icon-192.png" alt=""><span style="overflow:hidden;text-overflow:ellipsis">${esc(brand())}</span></div>${badge()}
     ${cur!==t?`<button class="ib" data-act="day" data-d="${t}">오늘</button>`:''}
     <button class="ib" data-act="day" data-d="${addD(cur,-1)}" aria-label="전날">${I.back}</button>
     <button class="ib" data-act="day" data-d="${addD(cur,1)}" aria-label="다음 날" ${cur>=t?'disabled style="opacity:.3"':''}>${I.next}</button>
@@ -332,19 +348,22 @@ function milestones(d){const out=[];for(const{id:k}of KL){if(!born(k,d))continue
   if(n===1)out.push([k,`${KIDS[k].sub}가 태어난 날`]);
   else if(y>0&&x.getMonth()===b.getMonth()&&x.getDate()===b.getDate())out.push([k,`${KIDS[k].name}의 ${y===1?'첫 돌':y+'번째 생일'}`]);
   else if(n%100===0)out.push([k,`${KIDS[k].name} 태어난 지 ${n.toLocaleString()}일`])}return out}
+const byLine=m=>shared()&&m.by&&m.by!==meId()?`<div class="by">${esc(who(m.by))}가 남김</div>`:'';
 function momentHTML(m){
   const k=KO(m.kid),items=m.media.filter(id=>media.has(id));
-  const car=items.length?`<div class="car ${items.length>1?'multi':''}">${items.map((id,i)=>{const x=media.get(id);return `<button class="it" data-act="view" data-m="${m.id}" data-i="${i}" aria-label="크게 보기"><img src="${murl(id,x.kind==='video')}" alt="" loading="lazy">${x.kind==='video'?`<span class="play">${I.play}</span>`:''}${i===0&&items.length>1?`<span class="cnt">${items.length}장</span>`:''}</button>`}).join('')}</div>`:'';
+  const car=items.length?`<div class="car ${items.length>1?'multi':''}">${items.map((id,i)=>{const x=media.get(id);return `<button class="it" data-act="view" data-m="${m.id}" data-i="${i}" aria-label="크게 보기"><img src="${murl(id,x.kind==='video')}" ${x.kind==='image'?`data-full="${id}"`:''} alt="" loading="lazy">${x.kind==='video'?`<span class="play">${I.play}</span>`:''}${i===0&&items.length>1?`<span class="cnt">${items.length}장</span>`:''}</button>`}).join('')}</div>`:'';
   return `<article class="mo" style="--c:${k.c}">${car}<div class="mt"><button class="ib ed" data-act="edit" data-m="${m.id}" aria-label="고치기">${I.dots}</button>
-   ${m.kid==='b'||view!=='today'?`<span class="tag"><i></i>${k.name}</span>`:''}<h3>${esc(m.title||'제목 없는 순간')}</h3>${m.prompt&&m.story?`<div class="q">${esc(m.prompt)}</div>`:''}${m.story?`<p>${esc(m.story)}</p>`:''}</div></article>`}
+   ${m.kid==='b'||view!=='today'?`<span class="tag"><i></i>${k.name}</span>`:''}<h3>${esc(m.title||'제목 없는 순간')}</h3>${byLine(m)}${m.prompt&&m.story?`<div class="q">${esc(m.prompt)}</div>`:''}${m.story?`<p>${esc(m.story)}</p>`:''}</div></article>`}
 function renderToday(){
-  const d=cur,v=sv(),dy=days.get(d)||{};let h='';
+  const d=cur,v=sv();let h=inviteBanner();
   for(const[k,txt]of milestones(d))h+=`<div class="hi" style="--c:${KIDS[k].c}"><span class="av" style="--c:${KIDS[k].c}">${esc(KIDS[k].name[0])}</span><div><b>${txt}</b><br><span style="font-size:13px;color:var(--mute)">오늘을 특별히 남겨 두세요.</span></div></div>`;
   for(const u of KL.filter(x=>d<x.birth))h+=`<p class="note">${esc(u.sub)}가 태어나기 ${dayN(d,u.birth)-1}일 전이에요.</p>`;
-  for(const k of ORDER){if(!born(k,d))continue;const K=KIDS[k],q=cueFor(k,d),txt=dy[k]?.text||'',ms=momentsOn(d).filter(m=>m.kid===k);
+  for(const k of ORDER){if(!born(k,d))continue;const K=KIDS[k],q=cueFor(k,d),txt=myNote(d,k)?.text||'',ms=momentsOn(d).filter(m=>m.kid===k);
     h+=`<section class="card" style="--c:${K.c}" data-k="${k}">
       <div class="ch"><span class="av">${k==='b'?'♥':esc(K.name[0])}</span><h2>${esc(k==='b'?joinSubs(bornKids(d).map(x=>x.sub))+', 함께':K.name+'의 하루')}<small>${k==='b'?'아이들이 같이 만든 오늘':`${ageOf(K.birth,d)} · ${dayN(K.birth,d).toLocaleString()}일째`}</small></h2></div>
       <div class="cue"><div style="flex:1"><b>오늘의 실마리</b><p data-q="${k}">${esc(q)}</p></div><button class="ib" data-act="cue" data-k="${k}" aria-label="다른 실마리">${I.shuf}</button></div>
+      ${otherNotes(d,k).map(n=>`<div class="pn"><b>${esc(who(n.by))}의 이야기</b>${n.q&&n.q!==q?`<span class="pq">${esc(n.q)}</span>`:''}<p>${esc(n.text)}</p></div>`).join('')}
+      ${shared()?`<div class="who">${esc(who(meId()))}의 이야기</div>`:''}
       <textarea class="story" data-k="${k}" placeholder="실마리를 따라 떠오르는 대로 적어 보세요." rows="3">${esc(txt)}</textarea>
       <div class="saved" data-s="${k}"></div>
       <div class="mos">${ms.map(momentHTML).join('')}</div>
@@ -357,9 +376,12 @@ function renderToday(){
   v.querySelectorAll('textarea.story').forEach(autoGrow);
 }
 function autoGrow(t){t.style.height='auto';t.style.height=Math.max(92,t.scrollHeight)+'px'}
-const saveDay=debounce(async(d,k)=>{try{await dbPut('days',days.get(d));const s=$(`[data-s="${k}"]`);if(s&&cur===d){s.textContent='저장됨';setTimeout(()=>{if(s.textContent==='저장됨')s.textContent=''},1500)}refreshDots()}catch(e){toast('저장하지 못했어요: '+e.message)}},500);
+const noteTimers={};
+async function persistNote(n){try{await dbPut('notes',n);enqueue('n:'+n.id);const s=$(`[data-s="${n.kid}"]`);if(s&&cur===n.date){s.textContent='저장됨';setTimeout(()=>{if(s.textContent==='저장됨')s.textContent=''},1500)}refreshDots()}catch(e){toast('저장하지 못했어요: '+e.message)}}
 document.addEventListener('input',e=>{const t=e.target;
-  if(t.matches('textarea.story')){autoGrow(t);const k=t.dataset.k,d=cur,dy=days.get(d)||{date:d};dy[k]={...(dy[k]||{}),q:cueFor(k,d),text:t.value};days.set(d,dy);saveDay(d,k)}
+  if(t.matches('textarea.story')){autoGrow(t);const k=t.dataset.k,d=cur,id=noteId(d,k,meId()),n=notes.get(id)||{id,date:d,kid:k,by:meId()};
+    n.q=cueFor(k,d);n.text=t.value;n.upd=Date.now();notes.set(id,n);clearTimeout(noteTimers[id]);noteTimers[id]=setTimeout(()=>persistNote(n),500)}
+  if(t.id==='cid2'&&/\.apps\.googleusercontent\.com$/.test(t.value.trim()))loadGIS().catch(()=>{});
   if(t.id==='sq'){storyQ=t.value;storyN=40;renderStoryList()}
 });
 document.addEventListener('change',e=>{if(e.target.id==='pick'&&e.target.value)goDay(e.target.value)});
@@ -381,11 +403,12 @@ function renderAlbum(){
 function renderStories(){sv().innerHTML=`<label class="search">${I.search}<input id="sq" type="search" placeholder="이야기 찾기 (예: 미끄럼틀, 이유식)" value="${esc(storyQ)}"></label><div id="sl"></div>`;renderStoryList()}
 function renderStoryList(){
   const q=storyQ.trim().toLowerCase(),dates=new Set([...moments.map(m=>m.date)]);
-  for(const[d,dy]of days)if(ORDER.some(k=>dy[k]?.text?.trim()))dates.add(d);
+  const byDate=new Map();for(const x of notes.values())if(x.text?.trim()){dates.add(x.date);if(!byDate.has(x.date))byDate.set(x.date,[]);byDate.get(x.date).push(x)}
   const sorted=[...dates].sort().reverse();let h='',n=0;
-  for(const d of sorted){const dy=days.get(d)||{};let lines='';
-    for(const k of ORDER){const K=KIDS[k];const t=dy[k]?.text?.trim();
-      if(t&&(!q||t.toLowerCase().includes(q)||(dy[k].q||'').toLowerCase().includes(q)))lines+=`<div class="ln" style="--c:${K.c}"><span class="av" style="width:30px;height:30px;font-size:12px">${k==='b'?'♥':esc(K.name[0])}</span><div class="tx"><b style="font-size:12.5px;color:var(--c)">${esc(dy[k].q||'')}</b><span>${esc(t)}</span></div></div>`;
+  for(const d of sorted){let lines='';
+    for(const k of ORDER){const K=KIDS[k];
+      for(const nt of (byDate.get(d)||[]).filter(x=>x.kid===k).sort((a,b)=>a.upd-b.upd)){const t=nt.text.trim();if(q&&!t.toLowerCase().includes(q)&&!(nt.q||'').toLowerCase().includes(q))continue;
+        lines+=`<div class="ln" style="--c:${K.c}"><span class="av" style="width:30px;height:30px;font-size:12px">${k==='b'?'♥':esc(K.name[0])}</span><div class="tx"><b style="font-size:12.5px;color:var(--c)">${shared()?esc(who(nt.by))+' · ':''}${esc(nt.q||'')}</b><span>${esc(t)}</span></div></div>`}
       for(const m of momentsOn(d).filter(m=>m.kid===k)){if(q&&![m.title,m.story,m.prompt].join(' ').toLowerCase().includes(q))continue;const id=m.media.find(i=>media.has(i));
         lines+=`<button class="ln" data-act="view" data-m="${m.id}" data-i="0" style="--c:${K.c};width:100%;text-align:left">${id?`<img src="${murl(id,true)}" alt="">`:''}<div class="tx"><span class="tag"><i></i>${K.name}</span><b>${esc(m.title||'제목 없는 순간')}</b><span>${esc(m.story||'')}</span></div></button>`}}
     if(!lines)continue;if(++n>storyN){h+=`<button class="btn wide" style="width:100%" data-act="more">더 보기</button>`;break}
@@ -410,14 +433,14 @@ function kidsForm(first){
   <div class="acts" style="margin-top:12px"><button class="btn pri" data-act="savekids">${first?'시작하기':'저장'}</button>${first?'<button class="btn" data-act="restore">백업에서 복원</button>':''}</div>
   <div class="prog hide" id="bprog"><span></span><progress max="1" value="0"></progress></div>`}
 function redrawKids(){const h=$('#kidsbox');if(h)h.innerHTML=kidsForm(view==='setup')}
-function renderSetup(){sv().innerHTML=`<section class="sec"><h2>${I.cal}우리 아이들</h2><div id="kidsbox">${kidsForm(true)}</div></section>`}
+function renderSetup(){const kids=`<section class="sec"><h2>${I.cal}우리 아이들</h2><div id="kidsbox">${kidsForm(true)}</div></section>`;sv().innerHTML=settings.invite?familyHTML(true)+kids:kids+familyHTML(true)}
 async function saveKids(){
   const k=draft.map(x=>({...x,name:x.name.trim()}));
   if(k.some(x=>!x.name))return toast('아이 이름을 모두 적어 주세요.');
   if(k.some(x=>!/^\d{4}-\d\d-\d\d$/.test(x.birth)))return toast('아이 생일을 모두 골라 주세요.');
   const gone=KL.filter(x=>!k.some(y=>y.id===x.id));
   if(gone.length&&!confirm(`${gone.map(x=>x.name).join(', ')}의 카드를 빼요. 이미 쓴 기록은 지워지지 않고 백업에도 남아요. 계속할까요?`))return;
-  settings.kids=k;await dbPut('kv',settings,'settings');applyKids(k);draft=null;
+  settings.kids=k;settings.kidsUpd=Date.now();await dbPut('kv',settings,'settings');applyKids(k);draft=null;enqueue('family');
   if(cur<firstBirth())cur=today();
   toast('저장했어요.');if(view==='setup')location.hash='#today';route();
 }
@@ -430,14 +453,15 @@ function renderSettings(){
   ${standalone?'':`<section class="sec"><h2>${I.phone}휴대폰에 앱으로 설치</h2>
     <p>${ios?'Safari 아래쪽 <b>공유</b> 버튼 → <b>홈 화면에 추가</b>를 누르면 앱처럼 쓸 수 있어요.':'설치하면 홈 화면 아이콘으로 바로 열리고, 인터넷이 없어도 기록할 수 있어요.'}</p>
     ${installEvt?`<button class="btn pri" data-act="install">${I.dl}앱 설치하기</button>`:(ios?'':'<p style="margin:0">Chrome 메뉴(⋮) → <b>앱 설치</b> 또는 <b>홈 화면에 추가</b>를 눌러 주세요.</p>')}</section>`}
-  <section class="sec"><h2>${I.gp}구글 포토 연결</h2>
-    <p>구글 포토에서 사진·동영상을 골라 바로 일기에 붙일 수 있어요. 처음 한 번만 아래 ‘연결 키(클라이언트 ID)’를 넣어 주세요.</p>
+  ${familyHTML(false)}
+  <section class="sec"><h2>${I.gp}구글 연결 (구글 포토·드라이브)</h2>
+    <p>구글 포토에서 사진·동영상을 가져오고, 가족과 함께 쓰려면 처음 한 번만 아래 ‘연결 키(클라이언트 ID)’를 넣어 주세요.</p>
     <label class="fld"><span>OAuth 클라이언트 ID</span><input id="cid" placeholder="0000-xxxx.apps.googleusercontent.com" value="${esc(settings.clientId||'')}" autocomplete="off" spellcheck="false"></label>
     <div class="acts"><button class="btn pri" data-act="savecid">저장</button>${settings.clientId?`<button class="btn" data-act="gptest">${I.gp}연결 확인</button>`:''}</div>
     <p id="gpst" style="margin:8px 0 0">${settings.clientId?(tok?'<span class="ok">● 연결됨</span>':'키가 저장되어 있어요. 사진을 가져올 때 구글 계정으로 로그인해요.'):''}</p>
     <details><summary>연결 키 만드는 법 (처음 한 번, 약 5분)</summary><ol>
       <li><b>console.cloud.google.com</b>에 구글 계정으로 들어가 새 프로젝트를 만들어요 (예: 육아일기).</li>
-      <li>‘API 및 서비스 → 라이브러리’에서 <b>Google Photos Picker API</b>를 찾아 <b>사용</b>을 눌러요.</li>
+      <li>‘API 및 서비스 → 라이브러리’에서 <b>Google Photos Picker API</b>와 <b>Google Drive API</b>를 각각 찾아 <b>사용</b>을 눌러요.</li>
       <li>‘OAuth 동의 화면’에서 외부(External)를 고르고 앱 이름을 적어요. ‘테스트 사용자’에 내 구글 주소(와 배우자 주소)를 추가해요.</li>
       <li>‘사용자 인증 정보 → 사용자 인증 정보 만들기 → OAuth 클라이언트 ID’ → 유형 <b>웹 애플리케이션</b>.</li>
       <li>‘승인된 자바스크립트 원본’에 <code>${esc(location.origin)}</code> 를 넣고 만들어요.</li>
@@ -535,10 +559,11 @@ async function saveEditor(){
   try{
     for(const it of ed.items)if(!it.old){await dbPut('media',it.rec);media.set(it.rec.id,it.rec);it.id=it.rec.id}
     const old=ed.id?moments.find(m=>m.id===ed.id):null;
-    const m={id:ed.id||uid(),date:ed.date,kid:ed.kid,title:ed.title.trim(),story:ed.story.trim(),prompt:ed.story.trim()?edCue():'',media:ed.items.map(i=>i.id),at:old?.at||Date.now(),upd:Date.now()};
+    const m={id:ed.id||uid(),date:ed.date,kid:ed.kid,title:ed.title.trim(),story:ed.story.trim(),prompt:ed.story.trim()?edCue():'',media:ed.items.map(i=>i.id),at:old?.at||Date.now(),upd:Date.now(),by:old?.by||meId()};
     await dbPut('moments',m);
-    for(const id of ed.removed){await dbDel('media',id);media.delete(id);dropUrls(id)}
+    for(const id of ed.removed){await dbDel('media',id);media.delete(id);dropUrls(id);enqueue('x:media_'+id,'x:thumb_'+id)}
     moments=moments.filter(x=>x.id!==m.id).concat(m);
+    enqueue('m:'+m.id,...m.media.flatMap(id=>['t:'+id,'b:'+id]));
     try{navigator.storage?.persist?.()}catch(_){}
     const d=m.date;closeOv();if(d!==cur&&view==='today')cur=d;render();toast('소중한 순간을 담았어요.');
   }catch(e){btn.disabled=false;btn.textContent='저장';toast('저장하지 못했어요: '+e.message,5000)}
@@ -546,8 +571,8 @@ async function saveEditor(){
 async function deleteMoment(){
   if(!confirm('이 순간과 사진·동영상을 지울까요? 되돌릴 수 없어요.'))return;
   const m=moments.find(x=>x.id===ed.id);if(!m)return closeOv();
-  for(const id of m.media){await dbDel('media',id);media.delete(id);dropUrls(id)}
-  await dbDel('moments',m.id);moments=moments.filter(x=>x.id!==m.id);closeOv();render();toast('지웠어요.');
+  for(const id of m.media){await dbDel('media',id);media.delete(id);dropUrls(id);enqueue('x:media_'+id,'x:thumb_'+id)}
+  const tb={id:m.id,deleted:true,upd:Date.now()};await dbPut('moments',tb);tombs.set(m.id,tb);moments=moments.filter(x=>x.id!==m.id);enqueue('m:'+m.id);closeOv();render();toast('지웠어요.');
 }
 
 /* ---------- 기기에서 고르기 ---------- */
@@ -557,14 +582,16 @@ $('#files').addEventListener('change',e=>{const fs=[...e.target.files].map(f=>({
   if(fileTarget==='ed')addToEditor(fs);else openEditor({kid:fileTarget,date:cur,files:fs})});
 
 /* ---------- 구글 포토 (Photos Picker API) ---------- */
-const GP_SCOPE='https://www.googleapis.com/auth/photospicker.mediaitems.readonly',GP='https://photospicker.googleapis.com/v1/';
+const GP_SCOPE='https://www.googleapis.com/auth/photospicker.mediaitems.readonly',GP='https://photospicker.googleapis.com/v1/',DRIVE_SCOPE='https://www.googleapis.com/auth/drive';
+const tokValid=()=>!!tok&&tok.exp>Date.now()+60000;
 let gis=null,tok=null;
 function loadGIS(){return gis||=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;s.onload=res;s.onerror=()=>{gis=null;rej(new Error('구글 로그인 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'))};document.head.append(s)})}
-function getToken(){
-  if(tok&&tok.exp>Date.now()+60000)return Promise.resolve(tok.t);
+function getToken(drive){
+  const wantDrive=!!drive||shared();
+  if(tokValid()&&(tok.drive||!wantDrive))return Promise.resolve(tok.t);
   if(!settings.clientId)return Promise.reject(new Error('NOCID'));
-  const ask=()=>new Promise((res,rej)=>{const c=google.accounts.oauth2.initTokenClient({client_id:settings.clientId,scope:GP_SCOPE,
-    callback:r=>{if(r.error)rej(new Error(r.error_description||r.error));else{tok={t:r.access_token,exp:Date.now()+(r.expires_in||3600)*1000};res(tok.t)}},
+  const ask=()=>new Promise((res,rej)=>{const c=google.accounts.oauth2.initTokenClient({client_id:settings.clientId,scope:wantDrive?GP_SCOPE+' '+DRIVE_SCOPE:GP_SCOPE,
+    callback:r=>{if(r.error)return rej(new Error(r.error_description||r.error));const hasDrive=(r.scope||'').includes(DRIVE_SCOPE);if(wantDrive&&!hasDrive)return rej(new Error('구글 드라이브 사용을 허용해 주세요. 로그인 화면에서 모든 항목에 체크해야 해요.'));tok={t:r.access_token,exp:Date.now()+(r.expires_in||3600)*1000,drive:hasDrive};res(tok.t)},
     error_callback:e=>rej(new Error(e?.type==='popup_closed'?'로그인 창이 닫혔어요.':e?.type==='popup_failed_to_open'?'로그인 창이 막혔어요. 팝업을 허용해 주세요.':(e?.message||'구글 로그인 실패')))});
     c.requestAccessToken({prompt:''})});
   // 팝업이 막히지 않도록, 이미 불러 둔 경우에는 바로(같은 터치 안에서) 로그인 창을 엽니다.
@@ -627,12 +654,139 @@ async function googlePhotos(target){
   }
 }
 
+/* ---------- 함께 쓰기: 구글 드라이브의 가족 공유 폴더 ----------
+   폴더 안 파일: family.json(아이·가족), n_<id>.json(부모별 이야기), m_<id>.json(순간),
+   thumb_<id>(작은 사진), media_<id>(원본). 같은 기록은 나중에 고친 쪽이 남습니다. */
+const DAPI='https://www.googleapis.com/drive/v3/',DUP='https://www.googleapis.com/upload/drive/v3/',FAMILY_FOLDER='아이 하루 · 가족 일기',FOLDER_MIME='application/vnd.google-apps.folder';
+const shared=()=>!!sync.folderId;
+let syncSt='idle',syncing=null,needRender=false;
+async function saveSync(){await dbPut('kv',sync,'sync')}
+const kick=debounce(()=>syncNow(false),2500);
+function enqueue(...keys){if(!shared())return;sync.out=sync.out||[];for(const k of keys)if(!sync.out.includes(k))sync.out.push(k);saveSync();updateBadge();kick()}
+function enqueueAll(){if(!shared())return;const k=['family'];for(const n of notes.values())if(n.text?.trim())k.push('n:'+n.id);
+  for(const m of moments){k.push('m:'+m.id);for(const id of m.media){const x=media.get(id);if(x?.thumb)k.push('t:'+id);if(x?.blob)k.push('b:'+id)}}enqueue(...k)}
+async function dfetch(url,opt={}){const t=await getToken(true);const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+t}});
+  if(r.status===401){tok=null;throw new Error('구글 로그인이 만료됐어요. 다시 눌러 주세요.')}
+  if(!r.ok){let msg='';try{msg=(await r.json()).error?.message||''}catch(_){}throw new Error(`구글 드라이브 오류(${r.status}) ${msg}`)}return r}
+async function dList(q,fields){let out=[],pt='';do{const u=new URLSearchParams({q,fields:`nextPageToken,files(${fields})`,pageSize:'1000',orderBy:'modifiedTime',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});if(pt)u.set('pageToken',pt);
+  const r=await (await dfetch(DAPI+'files?'+u)).json();out=out.concat(r.files||[]);pt=r.nextPageToken||''}while(pt);return out}
+async function dUpload(name,blob,type,fileId){
+  const meta=fileId?{}:{name,parents:[sync.folderId]},q='fields=id,modifiedTime&supportsAllDrives=true';
+  if(blob.size>4e6){try{const init=await dfetch(`${DUP}files${fileId?'/'+fileId:''}?uploadType=resumable&${q}`,{method:fileId?'PATCH':'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type},body:JSON.stringify(meta)});
+    const loc=init.headers.get('Location');if(loc){const r=await fetch(loc,{method:'PUT',headers:{'Content-Type':type},body:blob});if(r.ok)return r.json()}}catch(e){if(/로그인/.test(e.message))throw e}}
+  const bd='yj'+uid(),body=new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: ${type}\r\n\r\n`,blob,`\r\n--${bd}--`]);
+  return (await dfetch(`${DUP}files${fileId?'/'+fileId:''}?uploadType=multipart&${q}`,{method:fileId?'PATCH':'POST',headers:{'Content-Type':'multipart/related; boundary='+bd},body})).json()}
+const dGet=id=>dfetch(DAPI+'files/'+id+'?alt=media&supportsAllDrives=true');
+const jblob=o=>new Blob([JSON.stringify(o)],{type:'application/json'});
+const rank=k=>k==='family'?0:{n:1,m:2,x:3,t:4,b:5}[k[0]]??6;
+async function push(){
+  while(sync.out?.length){const key=sync.out.reduce((a,b)=>rank(b)<rank(a)?b:a),[kind,...rest]=key.split(':'),id=rest.join(':');let name=null,blob=null,type='application/json',rec=null;
+    if(key==='family'){name='family.json';blob=jblob({kids:normKids(settings.kids),kidsUpd:settings.kidsUpd||0,members:settings.members||{}})}
+    else if(kind==='n'){const n=notes.get(id);if(n){name=`n_${id}.json`;blob=jblob(n)}}
+    else if(kind==='m'){const m=moments.find(x=>x.id===id)||tombs.get(id);if(m){name=`m_${id}.json`;blob=jblob(m.deleted?m:{...m,mm:Object.fromEntries(m.media.filter(i=>media.has(i)).map(i=>{const{kind,type,w,h,dur,taken}=media.get(i);return[i,{kind,type,w,h,dur,taken}]}))})}}
+    else if(kind==='t'||kind==='b'){rec=media.get(id);const nm=(kind==='t'?'thumb_':'media_')+id,b=kind==='t'?rec?.thumb:rec?.blob;if(b&&!sync.ids[nm]){name=nm;blob=b;type=kind==='t'?'image/jpeg':(rec.type||b.type||'application/octet-stream')}}
+    else if(kind==='x'){const fid=sync.ids[id];if(fid){try{await dfetch(DAPI+'files/'+fid+'?supportsAllDrives=true',{method:'DELETE'})}catch(e){if(/로그인/.test(e.message))throw e}delete sync.ids[id];delete sync.seen[id]}}
+    if(name){const r=await dUpload(name,blob,type,sync.ids[name]);sync.ids[name]=r.id;sync.seen[name]=r.modifiedTime;if(kind==='b'&&rec){rec.fileId=r.id;await dbPut('media',rec)}}
+    sync.out=sync.out.filter(x=>x!==key);await saveSync();updateBadge()}}
+async function mergeRec(name,o){
+  if(name==='family.json'){let ch=false;settings.members=settings.members||{};
+    if((o.kidsUpd||0)>(settings.kidsUpd||0)&&o.kids?.length){settings.kids=o.kids;settings.kidsUpd=o.kidsUpd;applyKids(o.kids);ch=true}
+    for(const[id,m]of Object.entries(o.members||{}))if(id!==meId()&&(!settings.members[id]||(m.upd||0)>(settings.members[id].upd||0))){settings.members[id]=m;ch=true}
+    if(ch)await dbPut('kv',settings,'settings');return ch}
+  if(name.startsWith('n_')){const l=notes.get(o.id);if(l&&(l.upd||0)>=(o.upd||0))return false;notes.set(o.id,o);await dbPut('notes',o);return true}
+  if(name.startsWith('m_')){const l=moments.find(x=>x.id===o.id)||tombs.get(o.id);if(l&&(l.upd||0)>=(o.upd||0))return false;
+    if(o.deleted){const lm=moments.find(x=>x.id===o.id);if(lm)for(const id of lm.media){await dbDel('media',id);media.delete(id);dropUrls(id)}
+      moments=moments.filter(x=>x.id!==o.id);tombs.set(o.id,o);await dbPut('moments',o);return true}
+    const{mm,...m}=o;for(const[id,x]of Object.entries(mm||{}))if(!media.has(id)){const r={id,...x,remote:true};media.set(id,r);await dbPut('media',r)}
+    moments=moments.filter(x=>x.id!==m.id).concat(m);tombs.delete(m.id);await dbPut('moments',m);return true}
+  return false}
+async function pull(){
+  const since=sync.since?new Date(Date.parse(sync.since)-6e5).toISOString():'1970-01-01T00:00:00Z';
+  const files=await dList(`'${sync.folderId}' in parents and trashed=false and modifiedTime > '${since}'`,'id,name,modifiedTime');
+  const order=f=>f.name==='family.json'?0:f.name.endsWith('.json')?1:2;files.sort((a,b)=>order(a)-order(b));
+  let ch=false,max=sync.since||'';
+  for(const f of files){sync.ids[f.name]=f.id;if(f.modifiedTime>max)max=f.modifiedTime;if(sync.seen[f.name]===f.modifiedTime)continue;
+    if(f.name.endsWith('.json')){if(await mergeRec(f.name,await (await dGet(f.id)).json()))ch=true}
+    else if(f.name.startsWith('thumb_')){const m=media.get(f.name.slice(6));if(!m)continue;if(!m.thumb||m.remote){m.thumb=await (await dGet(f.id)).blob();await dbPut('media',m);dropUrls(m.id);ch=true}}
+    else if(f.name.startsWith('media_')){const m=media.get(f.name.slice(6));if(!m)continue;if(!m.blob&&m.fileId!==f.id){m.fileId=f.id;await dbPut('media',m)}}
+    sync.seen[f.name]=f.modifiedTime}
+  sync.since=max;await saveSync();return ch}
+function syncNow(interactive){
+  if(!shared())return Promise.resolve();if(syncing)return syncing;
+  if(!navigator.onLine){syncSt='off';updateBadge();return Promise.resolve()}
+  if(!tokValid()&&!interactive){syncSt='login';updateBadge();return Promise.resolve()}
+  syncing=(async()=>{const tk=getToken(true);syncSt='run';updateBadge();
+    try{await tk;const ch=await pull();await push();sync.last=Date.now();await saveSync();syncSt='idle';if(ch)afterPull()}
+    catch(e){syncSt=tokValid()?'err':'login';if(interactive)toast('동기화하지 못했어요: '+e.message,5000)}
+    finally{syncing=null;updateBadge()}})();
+  return syncing}
+function afterPull(){if(view==='setup'&&KL.length){location.hash='#today';route();return}
+  if(ovs.length||document.activeElement?.matches?.('textarea.story,#sq,input')){needRender=true;refreshDots();return}render()}
+document.addEventListener('focusout',()=>setTimeout(()=>{if(needRender&&!ovs.length&&!document.activeElement?.matches?.('textarea.story,#sq,input')){needRender=false;render()}},300));
+addEventListener('popstate',()=>setTimeout(()=>{if(needRender&&!ovs.length){needRender=false;render()}},50));
+const fetching=new Set();
+async function fetchFull(id){const m=media.get(id);if(!m||m.blob||fetching.has(id)||!shared()||!tokValid())return;const fid=m.fileId||sync.ids?.['media_'+id];if(!fid)return;
+  fetching.add(id);try{const b=await (await dGet(fid)).blob();m.blob=new Blob([b],{type:m.type||b.type});await dbPut('media',m);dropUrls(id);
+    document.querySelectorAll(`[data-full="${id}"]`).forEach(el=>{el.src=murl(id)})}catch(_){}finally{fetching.delete(id)}}
+function badge(){if(!shared())return '';const n=sync.out?.length||0;
+  const[t,c]=syncSt==='run'?['동기화 중','var(--k2)']:syncSt==='login'?['탭해서 동기화','var(--k0)']:syncSt==='err'?['동기화 오류','#c0392b']:syncSt==='off'?['오프라인','var(--mute)']:n?[`올릴 것 ${n}`,'var(--k2)']:['동기화됨','var(--k1)'];
+  return `<button class="sb" id="sb" data-act="sync" style="--c:${c}" aria-label="동기화">${I.cloud}<i></i><span>${t}</span></button>`}
+function updateBadge(){const b=$('#sb');if(b)b.outerHTML=badge()}
+function inviteBanner(){return settings.invite&&!shared()?`<div class="hi" style="--c:var(--kb)"><span class="av" style="--c:var(--kb)">♥</span><div><b>가족 일기 초대를 받았어요</b><br><span style="font-size:13px;color:var(--mute)">설정에서 ‘가족 일기에 참여’를 눌러 주세요.</span></div></div>`:''}
+function familyHTML(inSetup){
+  const nm=esc(settings.me?.name||''),nameF=`<label class="fld"><span>내 호칭 (이 휴대폰에서 쓰는 사람)</span><input id="myname" value="${nm}" placeholder="예: 엄마, 아빠" maxlength="10" autocomplete="off"></label>`;
+  if(shared()){const mem=Object.entries(settings.members||{});
+    return `<section class="sec"><h2>${I.fam}가족과 함께 쓰기</h2>
+    <p><span class="ok">● 가족 일기에 연결됨</span><br>구글 드라이브의 ‘${esc(sync.folderName||'')}’ 폴더에 함께 저장돼요.${sync.last?` 마지막 동기화: ${new Date(sync.last).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'})}`:''}</p>
+    <p>함께 쓰는 사람: ${mem.map(([id,m])=>esc(m.name||'?')+(id===meId()?' (나)':'')).join(', ')||'-'}</p>
+    ${nameF}<div class="acts"><button class="btn" data-act="mynamesave">호칭 저장</button><button class="btn pri" data-act="sync">${I.cloud}지금 동기화</button></div>
+    <div class="lbl">배우자 초대하기</div>
+    <label class="fld"><span>배우자의 구글(Gmail) 주소</span><input id="invmail" type="email" placeholder="name@gmail.com" autocomplete="off"></label>
+    <div class="acts"><button class="btn pri" data-act="faminvite">초대 메일 보내기</button><button class="btn" data-act="famshare">초대 링크 보내기</button></div>
+    <p style="margin:8px 0 0">배우자의 구글 주소는 구글 클라우드 ‘OAuth 동의 화면’의 <b>테스트 사용자</b>에도 추가해 두어야 로그인할 수 있어요.</p>
+    <details><summary>이 휴대폰의 공유 끊기</summary><p>이 휴대폰만 가족 일기에서 빠져요. 이미 받은 기록은 이 휴대폰에 남아요.</p><button class="btn" data-act="famleave" style="color:#c0392b">공유 끊기</button></details></section>`}
+  return `<section class="sec"><h2>${I.fam}가족과 함께 쓰기</h2>
+    <p>${inSetup?'배우자가 이미 이 앱을 쓰고 있나요? ':''}엄마와 아빠가 각자의 휴대폰에서 같은 일기를 함께 쓰고 볼 수 있어요. 기록은 <b>내 구글 드라이브</b>의 공유 폴더에 저장되고, 초대한 사람만 볼 수 있어요.</p>
+    ${settings.invite?'<p class="ok">가족 일기 초대를 받았어요. 내 호칭을 적고 ‘가족 일기에 참여’를 눌러 주세요.</p>':''}
+    ${nameF}
+    ${settings.clientId?'':`<label class="fld"><span>연결 키(클라이언트 ID) — 설정 방법은 ‘구글 연결’ 참고${inSetup?', 배우자에게 받은 것':''}</span><input id="cid2" placeholder="0000-xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false"></label>`}
+    <div class="acts">${inSetup?'':'<button class="btn pri" data-act="famcreate">새 가족 일기 만들기</button>'}<button class="btn ${inSetup||settings.invite?'pri':''}" data-act="famjoin">가족 일기에 참여</button></div></section>`}
+function readFamForm(){const n=$('#myname')?.value.trim(),c=$('#cid2')?.value.trim();
+  if(c){if(!/\.apps\.googleusercontent\.com$/.test(c)){toast('…apps.googleusercontent.com 으로 끝나는 클라이언트 ID를 넣어 주세요.',4000);return false}settings.clientId=c}
+  if(!settings.clientId){toast('먼저 구글 연결 키(클라이언트 ID)를 넣어 주세요.',4000);return false}
+  if(!n){toast('내 호칭을 적어 주세요. (예: 엄마)');$('#myname')?.focus();return false}
+  settings.me.name=n;return true}
+async function connectFolder(f,mergeLocal,joining){
+  sync={folderId:f.id,folderName:f.name,since:'',ids:{},seen:{},out:[]};
+  settings.members=settings.members||{};settings.members[meId()]={name:settings.me.name,upd:Date.now()};delete settings.invite;if(joining)settings.kidsUpd=0;else settings.kidsUpd=settings.kidsUpd||Date.now();
+  await dbPut('kv',settings,'settings');await saveSync();
+  if(mergeLocal)enqueueAll();else enqueue('family');
+  await syncNow(true);render();toast(joining?'가족 일기에 참여했어요.':'가족 일기를 만들었어요. 이제 배우자를 초대해 주세요.',4000)}
+async function createFamily(){if(!readFamForm())return;const tk=getToken(true);
+  try{await tk;const f=await (await dfetch(DAPI+'files?fields=id,name&supportsAllDrives=true',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:FAMILY_FOLDER,mimeType:FOLDER_MIME})})).json();
+    await connectFolder(f,true,false)}catch(e){toast('가족 일기를 만들지 못했어요: '+e.message,5000)}}
+async function joinFamily(){if(!readFamForm())return;const tk=getToken(true);
+  try{await tk;let f=null;
+    if(settings.invite?.f)f=await (await dfetch(DAPI+`files/${encodeURIComponent(settings.invite.f)}?fields=id,name,mimeType&supportsAllDrives=true`)).json();
+    if(!f){const fs=await dList(`mimeType='${FOLDER_MIME}' and name='${FAMILY_FOLDER}' and trashed=false and sharedWithMe`,'id,name,modifiedTime');f=fs[fs.length-1]}
+    if(!f)throw new Error('초대받은 가족 일기를 찾지 못했어요. 초대 메일이나 링크로 앱을 열었는지 확인해 주세요.');
+    const hasLocal=moments.length||[...notes.values()].some(n=>n.text?.trim());
+    await connectFolder(f,hasLocal&&confirm('이 휴대폰에 이미 쓴 기록도 가족 일기에 합칠까요?'),true)}catch(e){toast(e.message,6000)}}
+const inviteLink=()=>`${location.origin}${location.pathname}?cid=${encodeURIComponent(settings.clientId||'')}&f=${encodeURIComponent(sync.folderId||'')}`;
+const inviteText=()=>`${settings.me?.name||'가족'}이(가) ‘아이 하루’ 가족 일기에 초대했어요. 휴대폰에서 이 주소를 열고 ‘가족 일기에 참여’를 눌러 주세요.\n${inviteLink()}`;
+async function inviteSpouse(){const mail=$('#invmail')?.value.trim();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail||''))return toast('배우자의 구글 주소를 적어 주세요.');const tk=getToken(true);
+  try{await tk;await dfetch(DAPI+`files/${sync.folderId}/permissions?sendNotificationEmail=true&supportsAllDrives=true&emailMessage=${encodeURIComponent(inviteText())}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'user',role:'writer',emailAddress:mail})});
+    toast(`${mail} 로 초대 메일을 보냈어요.`,4000)}catch(e){toast('초대하지 못했어요: '+e.message,5000)}}
+async function shareInvite(){const text=inviteText();
+  if(navigator.share){try{await navigator.share({text});return}catch(e){if(e.name==='AbortError')return}}
+  try{await navigator.clipboard.writeText(text);toast('초대 링크를 복사했어요. 메시지로 보내 주세요.')}catch(_){prompt('이 초대 링크를 배우자에게 보내 주세요.',inviteLink())}}
+
 /* ---------- 크게 보기 ---------- */
 function openViewer(mid,idx){
   const m=moments.find(x=>x.id===mid);if(!m)return;const ids=m.media.filter(id=>media.has(id)),K=KO(m.kid);
   const el=document.createElement('div');el.className='ov viewer';
   el.innerHTML=`<div class="top"><button class="ib" data-act="close" aria-label="닫기">${I.x}</button><h2 id="vn" style="font-size:14px;font-weight:500">${ids.length>1?`${idx+1} / ${ids.length}`:''}</h2><button class="ib" data-act="edit" data-m="${m.id}">고치기</button></div>
-    <div class="vs" id="vs">${ids.map(id=>{const x=media.get(id);return `<div>${x.kind==='video'?`<video src="${murl(id)}" poster="${murl(id,true)}" controls playsinline preload="metadata"></video>`:`<img src="${murl(id)}" alt="">`}</div>`}).join('')||'<div></div>'}</div>
+    <div class="vs" id="vs">${ids.map(id=>{const x=media.get(id);return `<div>${x.kind==='video'?`<video src="${murl(id)}" data-full="${id}" poster="${murl(id,true)}" controls playsinline preload="metadata"></video>`:`<img src="${murl(id)}" data-full="${id}" alt="">`}</div>`}).join('')||'<div></div>'}</div>
     <div class="cap"><div class="meta"><span class="tag" style="--c:${K.c}"><i></i>${K.name}</span><span>${fmtShort(m.date)}</span><button data-act="gotoday" data-d="${m.date}">이 날로 가기</button></div>
     <h3>${esc(m.title||'제목 없는 순간')}</h3>${m.prompt&&m.story?`<div style="font-size:12.5px;opacity:.7;margin-bottom:4px">${esc(m.prompt)}</div>`:''}<p>${esc(m.story||'')}</p></div>`;
   openOv(el);
@@ -666,7 +820,7 @@ async function backup(){
   try{
     const meta=[],files=[];
     for(const m of media.values()){const{blob,thumb,...rest}=m;const f=`media/${m.id}.${extOf(m.type||blob?.type||'')}`;rest.file=f;if(blob)files.push({name:f,blob});if(thumb){rest.thumbFile=`thumbs/${m.id}.jpg`;files.push({name:rest.thumbFile,blob:thumb})}meta.push(rest)}
-    const data={app:'yuljae',v:1,made:new Date().toISOString(),kids:settings.kids,moments,days:[...days.values()],media:meta};
+    const data={app:'yuljae',v:1,made:new Date().toISOString(),kids:settings.kids,moments,days:[...days.values()],notes:[...notes.values()],media:meta};
     files.unshift({name:'data.json',blob:new Blob([JSON.stringify(data)],{type:'application/json'})});
     const zip=await makeZip(files,(i,n)=>bprog(`백업 파일 만드는 중… ${i+1} / ${n}`,i/n));bprog(null);
     const name=`육아일기-백업-${today()}.zip`,file=new File([zip],name,{type:'application/zip'});
@@ -686,8 +840,9 @@ async function restore(file){
       await dbPut('media',rec);dropUrls(rec.id);media.set(rec.id,rec)}
     for(const m of data.moments)await dbPut('moments',m);
     for(const d of data.days)await dbPut('days',d);
+    for(const n of data.notes||[])await dbPut('notes',n);
     if(data.kids&&!settings.kids){settings.kids=data.kids;await dbPut('kv',settings,'settings')}
-    bprog(null);await loadAll();route();toast('백업에서 되살렸어요.');
+    bprog(null);await loadAll();enqueueAll();route();toast('백업에서 되살렸어요.');
   }catch(e){bprog(null);toast('복원하지 못했어요: '+e.message,5000)}
 }
 $('#zipin').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)restore(f)});
@@ -720,6 +875,13 @@ document.addEventListener('click',async e=>{
       settings.clientId=v;tok=null;await dbPut('kv',settings,'settings');if(v)loadGIS().catch(()=>{});renderSettings();toast(v?'저장했어요.':'연결 키를 지웠어요.');break}
     case 'gptest':try{await getToken();const s=$('#gpst');if(s)s.innerHTML='<span class="ok">● 구글 포토에 연결됐어요.</span>'}catch(err){toast(err.message,4000)}break;
     case 'savekids':saveKids();break;
+    case 'sync':syncNow(true);break;
+    case 'famcreate':createFamily();break;
+    case 'famjoin':joinFamily();break;
+    case 'faminvite':inviteSpouse();break;
+    case 'famshare':shareInvite();break;
+    case 'mynamesave':{const v=$('#myname').value.trim();if(!v)return toast('내 호칭을 적어 주세요. (예: 엄마)');settings.me.name=v;settings.members=settings.members||{};settings.members[meId()]={name:v,upd:Date.now()};await dbPut('kv',settings,'settings');enqueue('family');toast('저장했어요.');break}
+    case 'famleave':if(confirm('이 휴대폰의 공유를 끊을까요? 이미 받은 기록은 이 휴대폰에 남아요.')){sync={};await dbPut('kv',sync,'sync');render();toast('공유를 끊었어요.')}break;
     case 'kcount':{const n=+b.dataset.n;while(draft.length<n)draft.push(newKid());draft.length=n;redrawKids();break}
     case 'backup':backup();break;
     case 'restore':$('#zipin').click();break;
@@ -730,18 +892,30 @@ document.addEventListener('change',e=>{if(e.target.id==='eddate'&&ed&&e.target.v
 document.addEventListener('input',e=>{const t=e.target;if(t.id==='edstory'||t.id==='edtitle')syncEd();if(draft&&t.dataset.kn)draft[+t.dataset.kn].name=t.value;if(draft&&t.dataset.kb)draft[+t.dataset.kb].birth=t.value});
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvt=e;if(view==='settings')renderSettings()});
 // 자정이 지나 앱을 다시 열면 오늘로
-let lastDay=today();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&today()!==lastDay){if(cur===lastDay)cur=today();lastDay=today();if(!ovs.length)render()}});
+let lastDay=today();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&shared())syncNow(false);if(document.visibilityState==='visible'&&today()!==lastDay){if(cur===lastDay)cur=today();lastDay=today();if(!ovs.length)render()}});
 
 /* ---------- 시작 ---------- */
 async function loadAll(){
-  const[ms,ds,me,st]=await Promise.all([dbAll('moments'),dbAll('days'),dbAll('media'),dbGet('kv','settings')]);
-  moments=ms;days=new Map(ds.map(d=>[d.date,d]));media=new Map(me.map(m=>[m.id,m]));settings=st||{};applyKids(settings.kids);
+  const[ms,ds,me,st,ns,sy]=await Promise.all([dbAll('moments'),dbAll('days'),dbAll('media'),dbGet('kv','settings'),dbAll('notes'),dbGet('kv','sync')]);
+  moments=ms.filter(m=>!m.deleted);tombs=new Map(ms.filter(m=>m.deleted).map(m=>[m.id,m]));days=new Map(ds.map(d=>[d.date,d]));media=new Map(me.map(m=>[m.id,m]));
+  settings=st||{};notes=new Map(ns.map(n=>[n.id,n]));sync=sy||{};
+  if(!settings.me?.id){settings.me={id:'p'+uid().slice(0,10),name:settings.me?.name||''};await dbPut('kv',settings,'settings')}
+  /* 예전 형식(날짜별 글 하나)은 '내 이야기'로 옮깁니다 */
+  for(const dy of days.values()){let ch=false;
+    for(const[k,v]of Object.entries(dy)){if(k==='date'||!v||typeof v!=='object'||!v.text)continue;const id=noteId(dy.date,k,meId());
+      if(!notes.has(id)){const n={id,date:dy.date,kid:k,by:meId(),q:v.q||'',text:v.text,upd:Date.now()};notes.set(id,n);await dbPut('notes',n)}delete v.text;ch=true}
+    if(ch)await dbPut('days',dy)}
+  applyKids(settings.kids);
 }
 (async()=>{
   try{db=await openDB();await loadAll()}catch(e){sv().innerHTML=`<div class="empty">저장 공간을 열 수 없어요.<br>${esc(e.message)}<br>(시크릿 모드에서는 쓸 수 없어요)</div>`;return}
+  const qp=new URLSearchParams(location.search);
+  if(qp.get('cid')){settings.clientId=qp.get('cid');if(qp.get('f')&&!shared())settings.invite={f:qp.get('f')};await dbPut('kv',settings,'settings')}
   if(settings.clientId&&navigator.onLine)loadGIS().catch(()=>{});
-  history.replaceState(null,'',location.pathname+location.search+(location.hash||'#today'));
+  history.replaceState(null,'',location.pathname+(location.hash||'#today'));
   route();
+  if(shared()){syncSt='login';updateBadge();syncNow(false)}
+  setInterval(()=>{if(shared()&&tokValid()&&document.visibilityState==='visible')syncNow(false)},45000);
 })();
 if('serviceWorker' in navigator&&location.protocol!=='file:')addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 </script>
