@@ -917,6 +917,6 @@ async function loadAll(){
   if(shared()){syncSt='login';updateBadge();syncNow(false)}
   setInterval(()=>{if(shared()&&tokValid()&&document.visibilityState==='visible')syncNow(false)},45000);
 })();
-if('serviceWorker' in navigator&&location.protocol!=='file:')addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+if('serviceWorker' in navigator&&location.protocol!=='file:')addEventListener('load',()=>{const had=!!navigator.serviceWorker.controller;let done=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!done&&!document.querySelector('textarea:focus,input:focus')){done=true;location.reload()}});navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{})});
 </script>
 </body></html>
