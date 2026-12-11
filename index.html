@@ -187,6 +187,10 @@ details code{font-size:12.5px;background:var(--chip);padding:1px 5px;border-radi
 .vs::-webkit-scrollbar{display:none}
 .vs>div{flex:0 0 100%;scroll-snap-align:center;display:flex;align-items:center;justify-content:center}
 .vs img,.vs video{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.vs>div{position:relative}
+.vl{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(84%,340px);background:#000c;border-radius:16px;padding:16px;text-align:center;font-size:14px;line-height:1.5}
+.vl:empty{display:none}.vl .bar{height:6px;border-radius:3px;background:#fff3;margin:10px 0 2px;overflow:hidden}.vl .bar i{display:block;height:100%;background:#fff;width:0}
+.vl button,.vl a{margin-top:10px;background:#fff;color:#000;border:0;border-radius:99px;padding:8px 16px;font:inherit;font-weight:600;text-decoration:none;display:inline-block}
 .cap{padding:12px 18px calc(env(safe-area-inset-bottom) + 14px);background:#000;max-height:38vh;overflow-y:auto}
 .cap h3{margin:0 0 4px;font-size:17px}
 .cap p{margin:0;white-space:pre-wrap;font-size:14.5px;opacity:.9;line-height:1.65}
@@ -725,9 +729,25 @@ function afterPull(){if(view==='setup'&&KL.length){location.hash='#today';route(
 document.addEventListener('focusout',()=>setTimeout(()=>{if(needRender&&!ovs.length&&!document.activeElement?.matches?.('textarea.story,#sq,input')){needRender=false;render()}},300));
 addEventListener('popstate',()=>setTimeout(()=>{if(needRender&&!ovs.length){needRender=false;render()}},50));
 const fetching=new Set();
-async function fetchFull(id){const m=media.get(id);if(!m||m.blob||fetching.has(id)||!shared()||!tokValid())return;const fid=m.fileId||sync.ids?.['media_'+id];if(!fid)return;
-  fetching.add(id);try{const b=await (await dGet(fid)).blob();m.blob=new Blob([b],{type:m.type||b.type});await dbPut('media',m);dropUrls(id);
-    document.querySelectorAll(`[data-full="${id}"]`).forEach(el=>{el.src=murl(id)})}catch(_){}finally{fetching.delete(id)}}
+const fprog=new Map(),ferr=new Map();
+const fullFid=id=>{const m=media.get(id);return m&&(m.fileId||sync.ids?.['media_'+id])};
+async function fetchFull(id){const m=media.get(id);if(!m||m.blob||fetching.has(id)||!shared()||!tokValid())return vstat(id);const fid=fullFid(id);if(!fid)return vstat(id);
+  fetching.add(id);ferr.delete(id);fprog.set(id,0);vstat(id);
+  try{const r=await dGet(fid),tot=+r.headers.get('Content-Length')||m.size||0;let b;
+    if(r.body&&tot){const rd=r.body.getReader(),parts=[];let got=0,last=0;for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;if(Date.now()-last>300){last=Date.now();fprog.set(id,Math.min(99,Math.round(got*100/tot)));vstat(id)}}b=new Blob(parts)}
+    else b=await r.blob();
+    m.blob=new Blob([b],{type:m.type||b.type});m.size=m.blob.size;await dbPut('media',m);dropUrls(id);
+    document.querySelectorAll(`[data-full="${id}"]`).forEach(el=>{el.src=murl(id)})}
+  catch(e){ferr.set(id,e.message)}finally{fetching.delete(id);fprog.delete(id);vstat(id)}}
+function vstat(id){document.querySelectorAll(`.vl[data-vl="${id}"]`).forEach(el=>{const m=media.get(id);let h='';
+  if(!m)h='';else if(m.bad&&m.blob)h=`이 휴대폰에서는 재생할 수 없는 영상 형식이에요. (아이폰 HEVC·MOV 영상일 수 있어요)<br><a href="${murl(id)}" download="${esc(m.name||'video')}">휴대폰에 저장해서 보기</a>`;
+  else if(m.blob)h='';
+  else if(fetching.has(id)){const pc=fprog.get(id)||0;h=`영상 받는 중… ${pc}%${m.size?` (${(m.size/1048576).toFixed(m.size<1e7?1:0)}MB)`:''}<div class="bar"><i style="width:${pc}%"></i></div>`}
+  else if(!shared())h='';
+  else if(!fullFid(id))h='아직 원본 영상이 올라오지 않았어요.<br>올린 사람의 휴대폰에서 앱을 열어 ‘동기화됨’이 될 때까지 기다려 주세요.';
+  else if(ferr.has(id))h=`영상을 받지 못했어요: ${esc(ferr.get(id))}<br><button data-act="vget" data-id="${id}">다시 받기</button>`;
+  else if(!tokValid())h=`원본 영상을 받으려면 구글 로그인이 필요해요.<br><button data-act="vget" data-id="${id}">눌러서 영상 받기</button>`;
+  el.innerHTML=h})}
 function badge(){if(!shared())return '';const n=sync.out?.length||0;
   const[t,c]=syncSt==='run'?['동기화 중','var(--k2)']:syncSt==='login'?['탭해서 동기화','var(--k0)']:syncSt==='err'?['동기화 오류','#c0392b']:syncSt==='off'?['오프라인','var(--mute)']:n?[`올릴 것 ${n}`,'var(--k2)']:['동기화됨','var(--k1)'];
   return `<button class="sb" id="sb" data-act="sync" style="--c:${c}" aria-label="동기화">${I.cloud}<i></i><span>${t}</span></button>`}
@@ -791,11 +811,13 @@ function openViewer(mid,idx){
   const m=moments.find(x=>x.id===mid);if(!m)return;const ids=m.media.filter(id=>media.has(id)),K=KO(m.kid);
   const el=document.createElement('div');el.className='ov viewer';
   el.innerHTML=`<div class="top"><button class="ib" data-act="close" aria-label="닫기">${I.x}</button><h2 id="vn" style="font-size:14px;font-weight:500">${ids.length>1?`${idx+1} / ${ids.length}`:''}</h2><button class="ib" data-act="edit" data-m="${m.id}">고치기</button></div>
-    <div class="vs" id="vs">${ids.map(id=>{const x=media.get(id);return `<div>${x.kind==='video'?`<video src="${murl(id)}" data-full="${id}" poster="${murl(id,true)}" controls playsinline preload="metadata"></video>`:`<img src="${murl(id)}" data-full="${id}" alt="">`}</div>`}).join('')||'<div></div>'}</div>
+    <div class="vs" id="vs">${ids.map(id=>{const x=media.get(id);return `<div>${x.kind==='video'?`<video src="${murl(id)}" data-full="${id}" poster="${murl(id,true)}" controls playsinline preload="metadata"></video><div class="vl" data-vl="${id}"></div>`:`<img src="${murl(id)}" data-full="${id}" alt="">`}</div>`}).join('')||'<div></div>'}</div>
     <div class="cap"><div class="meta"><span class="tag" style="--c:${K.c}"><i></i>${K.name}</span><span>${fmtShort(m.date)}</span><button data-act="gotoday" data-d="${m.date}">이 날로 가기</button></div>
     <h3>${esc(m.title||'제목 없는 순간')}</h3>${m.prompt&&m.story?`<div style="font-size:12.5px;opacity:.7;margin-bottom:4px">${esc(m.prompt)}</div>`:''}<p>${esc(m.story||'')}</p></div>`;
   openOv(el);
   const vs=$('#vs',el);requestAnimationFrame(()=>{vs.scrollLeft=idx*vs.clientWidth});
+  ids.forEach(id=>vstat(id));
+  vs.querySelectorAll('video').forEach(v=>v.addEventListener('error',()=>{const id=v.dataset.full,x=media.get(id);if(x?.blob&&v.getAttribute('src')){x.bad=1;vstat(id)}}));
   vs.addEventListener('scroll',debounce(()=>{const i=Math.round(vs.scrollLeft/vs.clientWidth);const n=$('#vn',el);if(n&&ids.length>1)n.textContent=`${i+1} / ${ids.length}`;vs.querySelectorAll('video').forEach((v,j)=>{if(v.closest('div')!==vs.children[i])v.pause()})},120));
 }
 
@@ -881,6 +903,7 @@ document.addEventListener('click',async e=>{
     case 'gptest':try{await getToken();const s=$('#gpst');if(s)s.innerHTML='<span class="ok">● 구글 포토에 연결됐어요.</span>'}catch(err){toast(err.message,4000)}break;
     case 'savekids':saveKids();break;
     case 'sync':syncNow(true);break;
+    case 'vget':{const id=b.dataset.id;ferr.delete(id);try{await getToken(true)}catch(e){toast(e.message,5000);break}fetchFull(id);break}
     case 'famcreate':createFamily();break;
     case 'famjoin':joinFamily();break;
     case 'faminvite':inviteSpouse();break;
