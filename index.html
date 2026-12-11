@@ -594,7 +594,7 @@ function getToken(drive){
   const wantDrive=!!drive||shared();
   if(tokValid()&&(tok.drive||!wantDrive))return Promise.resolve(tok.t);
   if(!settings.clientId)return Promise.reject(new Error('NOCID'));
-  const ask=()=>new Promise((res,rej)=>{const c=google.accounts.oauth2.initTokenClient({client_id:settings.clientId,scope:wantDrive?GP_SCOPE+' '+DRIVE_SCOPE:GP_SCOPE,
+  const ask=()=>new Promise((res0,rej0)=>{const to=setTimeout(()=>rej0(new Error('구글 로그인 응답이 없어요. 다시 눌러 주세요.')),120000),res=v=>{clearTimeout(to);res0(v)},rej=e=>{clearTimeout(to);rej0(e)};const c=google.accounts.oauth2.initTokenClient({client_id:settings.clientId,scope:wantDrive?GP_SCOPE+' '+DRIVE_SCOPE:GP_SCOPE,
     callback:r=>{if(r.error)return rej(new Error(r.error_description||r.error));const hasDrive=(r.scope||'').includes(DRIVE_SCOPE);if(wantDrive&&!hasDrive)return rej(new Error('구글 드라이브 사용을 허용해 주세요. 로그인 화면에서 모든 항목에 체크해야 해요.'));tok={t:r.access_token,exp:Date.now()+(r.expires_in||3600)*1000,drive:hasDrive};res(tok.t)},
     error_callback:e=>rej(new Error(e?.type==='popup_closed'?'로그인 창이 닫혔어요.':e?.type==='popup_failed_to_open'?'로그인 창이 막혔어요. 팝업을 허용해 주세요.':(e?.message||'구글 로그인 실패')))});
     c.requestAccessToken({prompt:''})});
@@ -669,17 +669,42 @@ const kick=debounce(()=>syncNow(false),2500);
 function enqueue(...keys){if(!shared())return;sync.out=sync.out||[];for(const k of keys)if(!sync.out.includes(k))sync.out.push(k);saveSync();updateBadge();kick()}
 function enqueueAll(){if(!shared())return;const k=['family'];for(const n of notes.values())if(n.text?.trim())k.push('n:'+n.id);
   for(const m of moments){k.push('m:'+m.id);for(const id of m.media){const x=media.get(id);if(x?.thumb)k.push('t:'+id);if(x?.blob)k.push('b:'+id)}}enqueue(...k)}
-async function dfetch(url,opt={}){const t=await getToken(true);const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+t}});
+const tmo=ms=>window.AbortSignal?.timeout?AbortSignal.timeout(ms):undefined;
+// 동기화 중에는 로그인 창을 새로 열지 않아요(멈춤 방지). 로그인이 끝나 있어야 해요.
+async function dfetch(url,opt={}){if(!tokValid())throw new Error('구글 로그인이 만료됐어요. 다시 눌러 주세요.');const t=tok.t;const r=await fetch(url,{signal:/alt=media/.test(url)?undefined:tmo(90000),...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+t}});
   if(r.status===401){tok=null;throw new Error('구글 로그인이 만료됐어요. 다시 눌러 주세요.')}
   if(!r.ok){let msg='';try{msg=(await r.json()).error?.message||''}catch(_){}throw new Error(`구글 드라이브 오류(${r.status}) ${msg}`)}return r}
 async function dList(q,fields){let out=[],pt='';do{const u=new URLSearchParams({q,fields:`nextPageToken,files(${fields})`,pageSize:'1000',orderBy:'modifiedTime',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});if(pt)u.set('pageToken',pt);
   const r=await (await dfetch(DAPI+'files?'+u)).json();out=out.concat(r.files||[]);pt=r.nextPageToken||''}while(pt);return out}
 async function dUpload(name,blob,type,fileId){
   const meta=fileId?{}:{name,parents:[sync.folderId]},q='fields=id,modifiedTime&supportsAllDrives=true';
-  if(blob.size>4e6){try{const init=await dfetch(`${DUP}files${fileId?'/'+fileId:''}?uploadType=resumable&${q}`,{method:fileId?'PATCH':'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type},body:JSON.stringify(meta)});
-    const loc=init.headers.get('Location');if(loc){const r=await fetch(loc,{method:'PUT',headers:{'Content-Type':type},body:blob});if(r.ok)return r.json()}}catch(e){if(/로그인/.test(e.message))throw e}}
+  if(blob.size>4e6)return dUploadBig(name,blob,type,fileId,meta,q);
   const bd='yj'+uid(),body=new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: ${type}\r\n\r\n`,blob,`\r\n--${bd}--`]);
   return (await dfetch(`${DUP}files${fileId?'/'+fileId:''}?uploadType=multipart&${q}`,{method:fileId?'PATCH':'POST',headers:{'Content-Type':'multipart/related; boundary='+bd},body})).json()}
+// 큰 파일(동영상)은 4MB씩 나눠 올리고, 어디까지 올렸는지 기억해 두었다가 끊기면 이어서 올려요.
+let upProg=null;
+async function dUploadBig(name,blob,type,fileId,meta,q){const size=blob.size,CH=4*1024*1024;
+  const rangeEnd=r=>{const g=r.headers.get('Range');return g?+g.split('-')[1]+1:null};
+  let st=sync.up&&sync.up.name===name&&sync.up.size===size?sync.up:null,off=0;
+  if(st){try{const r=await fetch(st.loc,{method:'PUT',headers:{'Content-Range':`bytes */${size}`},signal:tmo(60000)});
+      if(r.ok){sync.up=null;return r.json()}
+      if(r.status===308)off=rangeEnd(r)??0;else st=null}
+    catch(e){if(!navigator.onLine)throw e;st=null}}
+  if(!st){const init=await dfetch(`${DUP}files${fileId?'/'+fileId:''}?uploadType=resumable&${q}`,{method:fileId?'PATCH':'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(size)},body:JSON.stringify(meta)});
+    const loc=init.headers.get('Location');if(!loc)throw new Error('업로드 주소를 받지 못했어요.');
+    st=sync.up={name,size,loc};await saveSync();off=0}
+  let fails=0;
+  while(true){upProg={name,pct:Math.round(off*100/size),mb:Math.round(size/1048576)};updateBadge();
+    const end=Math.min(off+CH,size);let r;
+    try{r=await fetch(st.loc,{method:'PUT',headers:{'Content-Range':`bytes ${off}-${end-1}/${size}`},body:blob.slice(off,end),signal:tmo(180000)})}
+    catch(e){if(++fails>3||!navigator.onLine)throw new Error('인터넷 연결이 끊겨 올리기를 멈췄어요. 다음 동기화 때 이어서 올려요.');
+      try{const s2=await fetch(st.loc,{method:'PUT',headers:{'Content-Range':`bytes */${size}`},signal:tmo(60000)});if(s2.ok){r=s2}else if(s2.status===308){off=rangeEnd(s2)??0;continue}}catch(_){}
+      if(!r)continue}
+    if(r.ok){sync.up=null;upProg=null;await saveSync();return r.json()}
+    if(r.status===308){off=rangeEnd(r)??end;fails=0;continue}
+    if(r.status===404||r.status===410){sync.up=null;upProg=null;await saveSync();throw new Error('올리기가 만료돼 처음부터 다시 올려요.')}
+    if(r.status>=500&&++fails<=3)continue;
+    throw new Error(`동영상 올리기 오류(${r.status})`)}}
 const dGet=id=>dfetch(DAPI+'files/'+id+'?alt=media&supportsAllDrives=true');
 const jblob=o=>new Blob([JSON.stringify(o)],{type:'application/json'});
 const rank=k=>k==='family'?0:{n:1,m:2,x:3,t:4,b:5}[k[0]]??6;
@@ -722,7 +747,7 @@ function syncNow(interactive){
   syncing=(async()=>{const tk=getToken(true);syncSt='run';updateBadge();
     try{await tk;const ch=await pull();await push();sync.last=Date.now();await saveSync();syncSt='idle';if(ch)afterPull()}
     catch(e){syncSt=tokValid()?'err':'login';if(interactive)toast('동기화하지 못했어요: '+e.message,5000)}
-    finally{syncing=null;updateBadge()}})();
+    finally{syncing=null;upProg=null;updateBadge()}})();
   return syncing}
 function afterPull(){if(view==='setup'&&KL.length){location.hash='#today';route();return}
   if(ovs.length||document.activeElement?.matches?.('textarea.story,#sq,input')){needRender=true;refreshDots();return}render()}
@@ -749,7 +774,7 @@ function vstat(id){document.querySelectorAll(`.vl[data-vl="${id}"]`).forEach(el=
   else if(!tokValid())h=`원본 영상을 받으려면 구글 로그인이 필요해요.<br><button data-act="vget" data-id="${id}">눌러서 영상 받기</button>`;
   el.innerHTML=h})}
 function badge(){if(!shared())return '';const n=sync.out?.length||0;
-  const[t,c]=syncSt==='run'?['동기화 중','var(--k2)']:syncSt==='login'?['탭해서 동기화','var(--k0)']:syncSt==='err'?['동기화 오류','#c0392b']:syncSt==='off'?['오프라인','var(--mute)']:n?[`올릴 것 ${n}`,'var(--k2)']:['동기화됨','var(--k1)'];
+  const[t,c]=syncSt==='run'?[upProg?`동영상 올리는 중 ${upProg.pct}%`:'동기화 중','var(--k2)']:syncSt==='login'?['탭해서 동기화','var(--k0)']:syncSt==='err'?['동기화 오류','#c0392b']:syncSt==='off'?['오프라인','var(--mute)']:n?[`올릴 것 ${n}`,'var(--k2)']:['동기화됨','var(--k1)'];
   return `<button class="sb" id="sb" data-act="sync" style="--c:${c}" aria-label="동기화">${I.cloud}<i></i><span>${t}</span></button>`}
 function updateBadge(){const b=$('#sb');if(b)b.outerHTML=badge()}
 function inviteBanner(){return settings.invite&&!shared()?`<div class="hi" style="--c:var(--kb)"><span class="av" style="--c:var(--kb)">♥</span><div><b>가족 일기 초대를 받았어요</b><br><span style="font-size:13px;color:var(--mute)">설정에서 ‘가족 일기에 참여’를 눌러 주세요.</span></div></div>`:''}
