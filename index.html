@@ -743,6 +743,7 @@ function familyHTML(inSetup){
     <div class="lbl">배우자 초대하기</div>
     <label class="fld"><span>배우자의 구글(Gmail) 주소</span><input id="invmail" type="email" placeholder="name@gmail.com" autocomplete="off"></label>
     <div class="acts"><button class="btn pri" data-act="faminvite">초대 메일 보내기</button><button class="btn" data-act="famshare">초대 링크 보내기</button></div>
+    <p style="margin:8px 0 0">주소를 적은 뒤 둘 중 하나를 누르세요. <b>초대 메일</b>은 구글이 배우자에게 메일을 보내 주고, <b>초대 링크</b>는 카카오톡 등으로 직접 보낼 수 있어요. 어느 쪽이든 그 주소에 가족 일기 폴더가 공유돼요.</p>
     <p style="margin:8px 0 0">배우자의 구글 주소는 구글 클라우드 ‘OAuth 동의 화면’의 <b>테스트 사용자</b>에도 추가해 두어야 로그인할 수 있어요.</p>
     <details><summary>이 휴대폰의 공유 끊기</summary><p>이 휴대폰만 가족 일기에서 빠져요. 이미 받은 기록은 이 휴대폰에 남아요.</p><button class="btn" data-act="famleave" style="color:#c0392b">공유 끊기</button></details></section>`}
   return `<section class="sec"><h2>${I.fam}가족과 함께 쓰기</h2>
@@ -767,17 +768,21 @@ async function createFamily(){if(!readFamForm())return;const tk=getToken(true);
     await connectFolder(f,true,false)}catch(e){toast('가족 일기를 만들지 못했어요: '+e.message,5000)}}
 async function joinFamily(){if(!readFamForm())return;const tk=getToken(true);
   try{await tk;let f=null;
-    if(settings.invite?.f)f=await (await dfetch(DAPI+`files/${encodeURIComponent(settings.invite.f)}?fields=id,name,mimeType&supportsAllDrives=true`)).json();
+    if(settings.invite?.f){try{f=await (await dfetch(DAPI+`files/${encodeURIComponent(settings.invite.f)}?fields=id,name,mimeType&supportsAllDrives=true`)).json()}catch(e){if(/로그인/.test(e.message))throw e;if(/\((403|404)\)/.test(e.message))throw new Error('가족 일기 폴더를 볼 수 없어요. 초대한 사람에게, 지금 로그인한 구글 주소로 초대해 달라고 해 주세요.');throw e}}
     if(!f){const fs=await dList(`mimeType='${FOLDER_MIME}' and name='${FAMILY_FOLDER}' and trashed=false and sharedWithMe`,'id,name,modifiedTime');f=fs[fs.length-1]}
     if(!f)throw new Error('초대받은 가족 일기를 찾지 못했어요. 초대 메일이나 링크로 앱을 열었는지 확인해 주세요.');
     const hasLocal=moments.length||[...notes.values()].some(n=>n.text?.trim());
     await connectFolder(f,hasLocal&&confirm('이 휴대폰에 이미 쓴 기록도 가족 일기에 합칠까요?'),true)}catch(e){toast(e.message,6000)}}
 const inviteLink=()=>`${location.origin}${location.pathname}?cid=${encodeURIComponent(settings.clientId||'')}&f=${encodeURIComponent(sync.folderId||'')}`;
 const inviteText=()=>`${settings.me?.name||'가족'}이(가) ‘아이 하루’ 가족 일기에 초대했어요. 휴대폰에서 이 주소를 열고 ‘가족 일기에 참여’를 눌러 주세요.\n${inviteLink()}`;
-async function inviteSpouse(){const mail=$('#invmail')?.value.trim();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail||''))return toast('배우자의 구글 주소를 적어 주세요.');const tk=getToken(true);
-  try{await tk;await dfetch(DAPI+`files/${sync.folderId}/permissions?sendNotificationEmail=true&supportsAllDrives=true&emailMessage=${encodeURIComponent(inviteText())}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'user',role:'writer',emailAddress:mail})});
+function invMail(){const mail=$('#invmail')?.value.trim();if(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail||''))return mail;toast('배우자의 구글(Gmail) 주소를 먼저 적어 주세요. 그 주소에만 가족 일기 폴더가 공유돼요.',5000);$('#invmail')?.focus();return null}
+async function grantFolder(mail,notify){await dfetch(DAPI+`files/${sync.folderId}/permissions?sendNotificationEmail=${notify}&supportsAllDrives=true${notify?'&emailMessage='+encodeURIComponent(inviteText()):''}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'user',role:'writer',emailAddress:mail})})}
+async function inviteSpouse(){const mail=invMail();if(!mail)return;const tk=getToken(true);
+  try{await tk;await grantFolder(mail,true);
     toast(`${mail} 로 초대 메일을 보냈어요.`,4000)}catch(e){toast('초대하지 못했어요: '+e.message,5000)}}
-async function shareInvite(){const text=inviteText();
+async function shareInvite(){const mail=invMail();if(!mail)return;const tk=getToken(true);
+  try{await tk;await grantFolder(mail,false)}catch(e){return toast('초대하지 못했어요: '+e.message,5000)}
+  const text=inviteText();
   if(navigator.share){try{await navigator.share({text});return}catch(e){if(e.name==='AbortError')return}}
   try{await navigator.clipboard.writeText(text);toast('초대 링크를 복사했어요. 메시지로 보내 주세요.')}catch(_){prompt('이 초대 링크를 배우자에게 보내 주세요.',inviteLink())}}
 
