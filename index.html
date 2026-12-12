@@ -668,6 +668,10 @@ let syncSt='idle',syncing=null,needRender=false;
 async function saveSync(){await dbPut('kv',sync,'sync')}
 const kick=debounce(()=>syncNow(false),2500);
 function enqueue(...keys){if(!shared())return;sync.out=sync.out||[];for(const k of keys)if(!sync.out.includes(k))sync.out.push(k);saveSync();updateBadge();kick()}
+function enqueueMine(){if(!shared())return;const me=meId(),k=['family'];for(const n of notes.values())if(n.by===me&&n.text?.trim())k.push('n:'+n.id);
+  for(const m of moments)if(!m.by||m.by===me){k.push('m:'+m.id);for(const id of m.media){const x=media.get(id);if(x?.thumb)k.push('t:'+id);if(x?.blob)k.push('b:'+id)}}enqueue(...k)}
+// 올리는 동안 같은 기록을 또 고쳤는지 알아보는 표시예요.
+const recSig=k=>k==='family'?JSON.stringify([settings.kids,settings.kidsUpd,settings.members]):k[0]==='n'?JSON.stringify(notes.get(k.slice(2))||null):k[0]==='m'?JSON.stringify(moments.find(x=>x.id===k.slice(2))||tombs.get(k.slice(2))||null):'';
 function enqueueAll(){if(!shared())return;const k=['family'];for(const n of notes.values())if(n.text?.trim())k.push('n:'+n.id);
   for(const m of moments){k.push('m:'+m.id);for(const id of m.media){const x=media.get(id);if(x?.thumb)k.push('t:'+id);if(x?.blob)k.push('b:'+id)}}enqueue(...k)}
 const tmo=ms=>window.AbortSignal?.timeout?AbortSignal.timeout(ms):undefined;
@@ -725,8 +729,9 @@ async function push(){
     else if(kind==='m'){const m=moments.find(x=>x.id===id)||tombs.get(id);if(m){name=`m_${id}.json`;blob=jblob(m.deleted?m:{...m,mm:Object.fromEntries(m.media.filter(i=>media.has(i)).map(i=>{const{kind,type,w,h,dur,taken}=media.get(i);return[i,{kind,type,w,h,dur,taken}]}))})}}
     else if(kind==='t'||kind==='b'){rec=media.get(id);const nm=(kind==='t'?'thumb_':'media_')+id,b=kind==='t'?rec?.thumb:rec?.blob;if(b&&!sync.ids[nm]){name=nm;blob=b;type=kind==='t'?'image/jpeg':(rec.type||b.type||'application/octet-stream')}}
     else if(kind==='x'){const fid=sync.ids[id];if(fid){try{await dfetch(DAPI+'files/'+fid+'?supportsAllDrives=true',{method:'DELETE'})}catch(e){if(/로그인/.test(e.message))throw e}delete sync.ids[id];delete sync.seen[id]}}
-    if(name){const r=await dUpload(name,blob,type,sync.ids[name]);sync.ids[name]=r.id;sync.seen[name]=r.modifiedTime;if(kind==='b'&&rec){rec.fileId=r.id;await dbPut('media',rec)}}
-    sync.out=sync.out.filter(x=>x!==key);await saveSync();updateBadge()}
+    const sig0=recSig(key);
+    if(name){let r;try{r=await dUpload(name,blob,type,sync.ids[name])}catch(e){if(!(sync.ids[name]&&/\(404\)/.test(e.message)))throw e;delete sync.ids[name];r=await dUpload(name,blob,type)}sync.ids[name]=r.id;sync.seen[name]=r.modifiedTime;if(kind==='b'&&rec){rec.fileId=r.id;await dbPut('media',rec)}}
+    if(recSig(key)===sig0)sync.out=sync.out.filter(x=>x!==key);await saveSync();updateBadge()}
   if(sync.out?.some(isBig))bigLane()}
 async function mergeRec(name,o){
   if(name==='family.json'){let ch=false;settings.members=settings.members||{};
@@ -802,7 +807,7 @@ function familyHTML(inSetup){
     <p>함께 쓰는 사람: ${mem.map(([id,m])=>esc(m.name||'?')+(id===meId()?' (나)':'')).join(', ')||'-'}</p>
     <p>로그인한 구글 계정: <b>${esc(sync.acct||'-')}</b>${sync.lastErr?`<br><span style="color:#c0392b">마지막 오류: ${esc(sync.lastErr)}</span>`:''}<br>이 휴대폰의 글: 내 글 ${[...notes.values()].filter(n=>n.by===meId()&&n.text?.trim()).length}개 · 함께 쓰는 사람의 글 ${[...notes.values()].filter(n=>n.by!==meId()&&n.text?.trim()).length}개</p>
     ${nameF}<div class="acts"><button class="btn" data-act="mynamesave">호칭 저장</button><button class="btn pri" data-act="sync">${I.cloud}지금 동기화</button></div>
-    <div class="acts"><button class="btn" data-act="acctswitch">다른 구글 계정으로 로그인</button><button class="btn" data-act="resync">전체 다시 받기</button></div>
+    <div class="acts"><button class="btn" data-act="acctswitch">다른 구글 계정으로 로그인</button><button class="btn" data-act="resync">전체 다시 맞추기</button></div>
     <div class="lbl">배우자 초대하기</div>
     <label class="fld"><span>배우자의 구글(Gmail) 주소</span><input id="invmail" type="email" placeholder="name@gmail.com" autocomplete="off"></label>
     <div class="acts"><button class="btn pri" data-act="faminvite">초대 메일 보내기</button><button class="btn" data-act="famshare">초대 링크 보내기</button></div>
@@ -956,7 +961,7 @@ document.addEventListener('click',async e=>{
     case 'mynamesave':{const v=$('#myname').value.trim();if(!v)return toast('내 호칭을 적어 주세요. (예: 엄마)');settings.me.name=v;settings.members=settings.members||{};settings.members[meId()]={name:v,upd:Date.now()};await dbPut('kv',settings,'settings');enqueue('family');toast('저장했어요.');break}
     case 'famswitch':{const tk=getToken(true).catch(e=>e);if(confirm('지금 가족 일기와의 연결을 끊고 초대받은 가족 일기에 참여할까요? 이 휴대폰의 기록은 그대로 남아요.')){await tk;const old=sync;sync={};await joinFamily();if(!shared()){sync=old;await saveSync()}render()}break}
     case 'acctswitch':tok=null;pickAcct=true;sync.acct='';syncNow(true).then(()=>{if(view==='settings')render()});break;
-    case 'resync':sync.seen={};syncNow(true).then(()=>{render();if(!sync.lastErr)toast('가족 일기를 전체 다시 받았어요.')});break;
+    case 'resync':sync.seen={};enqueueMine();syncNow(true).then(()=>{render();if(!sync.lastErr)toast('내 기록을 다시 올리고, 가족 일기를 전체 다시 받았어요.')});break;
     case 'famleave':if(confirm('이 휴대폰의 공유를 끊을까요? 이미 받은 기록은 이 휴대폰에 남아요.')){sync={};await dbPut('kv',sync,'sync');render();toast('공유를 끊었어요.')}break;
     case 'kcount':{const n=+b.dataset.n;while(draft.length<n)draft.push(newKid());draft.length=n;redrawKids();break}
     case 'backup':backup();break;
