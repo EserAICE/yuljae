@@ -768,10 +768,12 @@ async function mergeRec(name,o){
   return false}
 async function pull(){
   // 로그인한 계정이 가족 일기 폴더를 볼 수 있는지 먼저 확인해요. (다른 계정이면 아무것도 안 보이니까요)
-  try{await dfetch(DAPI+'files/'+encodeURIComponent(sync.folderId)+'?fields=id&supportsAllDrives=true')}
+  let fol={};try{fol=await (await dfetch(DAPI+'files/'+encodeURIComponent(sync.folderId)+'?fields=id,ownedByMe&supportsAllDrives=true')).json()}
   catch(e){if(/\((403|404)\)/.test(e.message))throw new Error(`지금 로그인한 구글 계정(${sync.acct||'?'})은 가족 일기 폴더를 볼 수 없어요. 설정 → 가족과 함께 쓰기에서 ‘다른 구글 계정으로 로그인’을 눌러 초대받은 계정을 골라 주세요.`);throw e}
   // 날짜로 거르지 않고 폴더 전체 목록을 받아, 빠진 파일이 없게 해요.
   const files=await listFolder();
+  // 폴더는 열리는데 안이 비어 보이면, 구글 드라이브가 공유를 ‘스팸’으로 숨긴 경우가 많아요.
+  if(!files.length&&fol.ownedByMe===false)throw new Error('가족 일기 폴더 안의 파일이 보이지 않아요. 구글 드라이브가 공유를 스팸으로 숨겼을 수 있어요. 구글 드라이브 앱 ≡ 메뉴 → 스팸에서 이 폴더를 찾아 ‘스팸 아님’을 눌러 주세요.');
   const order=f=>f.name==='family.json'?0:f.name.endsWith('.json')?1:2;files.sort((a,b)=>order(a)-order(b));
   let ch=false,max=sync.since||'';const todo=files.filter(f=>sync.seen[f.name]!==f.modifiedTime).length;let got=0;
   for(const f of files){sync.ids[f.name]=f.id;if(f.modifiedTime>max)max=f.modifiedTime;if(sync.seen[f.name]===f.modifiedTime)continue;
