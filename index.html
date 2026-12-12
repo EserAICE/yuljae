@@ -596,7 +596,7 @@ function getToken(drive){
   if(tokValid()&&(tok.drive||!wantDrive))return Promise.resolve(tok.t);
   if(!settings.clientId)return Promise.reject(new Error('NOCID'));
   const ask=()=>new Promise((res0,rej0)=>{const to=setTimeout(()=>rej0(new Error('구글 로그인 응답이 없어요. 다시 눌러 주세요.')),120000),res=v=>{clearTimeout(to);res0(v)},rej=e=>{clearTimeout(to);rej0(e)};const c=google.accounts.oauth2.initTokenClient({client_id:settings.clientId,scope:wantDrive?GP_SCOPE+' '+DRIVE_SCOPE:GP_SCOPE,
-    callback:r=>{if(r.error)return rej(new Error(r.error_description||r.error));const hasDrive=(r.scope||'').includes(DRIVE_SCOPE);if(wantDrive&&!hasDrive)return rej(new Error('구글 드라이브 사용을 허용해 주세요. 로그인 화면에서 모든 항목에 체크해야 해요.'));tok={t:r.access_token,exp:Date.now()+(r.expires_in||3600)*1000,drive:hasDrive};res(tok.t)},
+    callback:r=>{if(r.error)return rej(new Error(r.error_description||r.error));const hasDrive=(r.scope||'').split(/\s+/).includes(DRIVE_SCOPE);if(wantDrive&&!hasDrive)return rej(new Error('구글 드라이브 사용을 허용해 주세요. 로그인 화면에서 모든 항목에 체크해야 해요.'));tok={t:r.access_token,exp:Date.now()+(r.expires_in||3600)*1000,drive:hasDrive,scope:r.scope||''};res(tok.t)},
     error_callback:e=>rej(new Error(e?.type==='popup_closed'?'로그인 창이 닫혔어요.':e?.type==='popup_failed_to_open'?'로그인 창이 막혔어요. 팝업을 허용해 주세요.':(e?.message||'구글 로그인 실패')))});
     c.requestAccessToken({prompt:pickAcct?'select_account':''});pickAcct=false});
   // 팝업이 막히지 않도록, 이미 불러 둔 경우에는 바로(같은 터치 안에서) 로그인 창을 엽니다.
@@ -685,6 +685,20 @@ async function dfetch(url,opt={}){if(!tokValid())throw new Error('구글 로그�
   if(!r.ok){let msg='';try{msg=(await r.json()).error?.message||''}catch(_){}throw new Error(`구글 드라이브 오류(${r.status}) ${msg}`)}return r}
 async function dList(q,fields){let out=[],pt='';do{const u=new URLSearchParams({q,fields:`nextPageToken,files(${fields})`,pageSize:'1000',orderBy:'modifiedTime',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});if(pt)u.set('pageToken',pt);
   const r=await (await dfetch(DAPI+'files?'+u)).json();out=out.concat(r.files||[]);pt=r.nextPageToken||''}while(pt);return out}
+// 폴더 안 파일 목록을 여러 방식으로 받아 봐요. 어떤 휴대폰에서는 기본 방식이 0개를 돌려줘서, 되는 방식을 기억해 둬요.
+async function listBy(mode){const q=`'${sync.folderId}' in parents and trashed=false`,fields='id,name,modifiedTime';
+  if(mode==='v2'){let ids=[],pt='';do{const u=new URLSearchParams({maxResults:'1000',q:'trashed=false'});if(pt)u.set('pageToken',pt);
+      const r=await (await dfetch('https://www.googleapis.com/drive/v2/files/'+encodeURIComponent(sync.folderId)+'/children?'+u)).json();ids=ids.concat((r.items||[]).map(x=>x.id));pt=r.nextPageToken||''}while(pt);
+    const out=[];let i=0;await Promise.all(Array.from({length:6},async()=>{while(i<ids.length){const id=ids[i++];try{const f=await (await dfetch(DAPI+'files/'+id+'?fields='+fields+'&supportsAllDrives=true')).json();if(f&&!f.trashed)out.push(f)}catch(e){if(/로그인/.test(e.message))throw e}}}));
+    return out.sort((a,b)=>a.modifiedTime<b.modifiedTime?-1:1)}
+  let out=[],pt='';do{const o={q,fields:`nextPageToken,files(${fields})`,pageSize:'1000'};
+    if(mode==='std')Object.assign(o,{orderBy:'modifiedTime',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});
+    if(mode==='all')Object.assign(o,{corpora:'allDrives',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});
+    const u=new URLSearchParams(o);if(pt)u.set('pageToken',pt);const r=await (await dfetch(DAPI+'files?'+u)).json();out=out.concat(r.files||[]);pt=r.nextPageToken||''}while(pt);return out}
+async function listFolder(){const modes=[...new Set([sync.listMode||'std','std','plain','all','v2'])];let err=null;
+  for(const m of modes){const t0=tok;let f;try{f=await listBy(m)}catch(e){if(!tok&&t0)tok=t0;err=err||e;continue}
+    if(f.length){if(sync.listMode!==m){sync.listMode=m;await saveSync()}return f}}
+  if(err)throw err;return []}
 async function dUpload(name,blob,type,fileId){
   const meta=fileId?{}:{name,parents:[sync.folderId]},q='fields=id,modifiedTime&supportsAllDrives=true';
   if(blob.size>4e6)return dUploadBig(name,blob,type,fileId,meta,q);
@@ -757,7 +771,7 @@ async function pull(){
   try{await dfetch(DAPI+'files/'+encodeURIComponent(sync.folderId)+'?fields=id&supportsAllDrives=true')}
   catch(e){if(/\((403|404)\)/.test(e.message))throw new Error(`지금 로그인한 구글 계정(${sync.acct||'?'})은 가족 일기 폴더를 볼 수 없어요. 설정 → 가족과 함께 쓰기에서 ‘다른 구글 계정으로 로그인’을 눌러 초대받은 계정을 골라 주세요.`);throw e}
   // 날짜로 거르지 않고 폴더 전체 목록을 받아, 빠진 파일이 없게 해요.
-  const files=await dList(`'${sync.folderId}' in parents and trashed=false`,'id,name,modifiedTime');
+  const files=await listFolder();
   const order=f=>f.name==='family.json'?0:f.name.endsWith('.json')?1:2;files.sort((a,b)=>order(a)-order(b));
   let ch=false,max=sync.since||'';const todo=files.filter(f=>sync.seen[f.name]!==f.modifiedTime).length;let got=0;
   for(const f of files){sync.ids[f.name]=f.id;if(f.modifiedTime>max)max=f.modifiedTime;if(sync.seen[f.name]===f.modifiedTime)continue;
@@ -847,16 +861,19 @@ async function createFamily(){if(!readFamForm())return;const tk=getToken(true);
 async function syncDiag(){const box=$('#diag');if(!box)return;box.innerHTML='<p>확인하는 중…</p>';
   try{await getToken(true);
     const fo=await (await dfetch(DAPI+'files/'+encodeURIComponent(sync.folderId)+'?fields=id,name,owners(emailAddress)&supportsAllDrives=true')).json();
-    const files=await dList(`'${sync.folderId}' in parents and trashed=false`,'id,name,modifiedTime,lastModifyingUser(emailAddress)');
+    const probe={};for(const m of ['std','plain','all','v2']){const t0=tok;try{probe[m]=(await listBy(m)).length}catch(e){if(!tok&&t0)tok=t0;probe[m]='오류 '+e.message.slice(0,40)}}
+    const scopes=(tok?.scope||'?').split(/\s+/).map(x=>x.split('/').pop()).join(', ');
+    const files=await listFolder();
     const short=e=>(e||'?').split('@')[0],tm=t=>new Date(t).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'});
     const fam=files.filter(f=>f.name==='family.json');let famTxt='';
-    for(const f of fam){try{const o=await (await dGet(f.id)).json();famTxt+=`<li>family.json (${esc(f.id.slice(-5))}, ${esc(short(f.lastModifyingUser?.emailAddress))}, ${tm(f.modifiedTime)}): ${Object.entries(o.members||{}).map(([id,m])=>esc((m.name||'?')+'='+id.slice(-5))).join(', ')}</li>`}catch(e){famTxt+=`<li>family.json 읽기 실패: ${esc(e.message)}</li>`}}
+    for(const f of fam){try{const o=await (await dGet(f.id)).json();famTxt+=`<li>family.json (${esc(f.id.slice(-5))}, ${tm(f.modifiedTime)}): ${Object.entries(o.members||{}).map(([id,m])=>esc((m.name||'?')+'='+id.slice(-5))).join(', ')}</li>`}catch(e){famTxt+=`<li>family.json 읽기 실패: ${esc(e.message)}</li>`}}
     const ns=files.filter(f=>f.name.startsWith('n_'));
     const rows=ns.map(f=>{const id=f.name.slice(2,-5),loc=notes.get(id),au=id.split('_').pop();
-      return `<li>${esc(id.slice(0,10))} ${esc(id.split('_')[1])} · 쓴 사람 ${esc(au.slice(-5))} · ${esc(short(f.lastModifyingUser?.emailAddress))} ${tm(f.modifiedTime)} · ${sync.seen[f.name]===f.modifiedTime?'받음':'<b style="color:#c0392b">안 받음</b>'}${loc?.text?.trim()?'':' · <b style="color:#c0392b">휴대폰에 없음</b>'}</li>`}).join('');
+      return `<li>${esc(id.slice(0,10))} ${esc(id.split('_')[1])} · 쓴 사람 ${esc(au.slice(-5))} · ${tm(f.modifiedTime)} · ${sync.seen[f.name]===f.modifiedTime?'받음':'<b style="color:#c0392b">안 받음</b>'}${loc?.text?.trim()?'':' · <b style="color:#c0392b">휴대폰에 없음</b>'}</li>`}).join('');
     const cnt=p=>files.filter(f=>f.name.startsWith(p)).length;
     box.innerHTML=`<div style="font-size:12.5px;line-height:1.55;background:var(--soft,#0001);border-radius:12px;padding:10px 12px;margin-top:8px;word-break:break-all">
       <b>폴더</b> ${esc(fo.name||'')} · 코드 ${esc(String(fo.id).slice(-6))} · 소유자 ${esc(short(fo.owners?.[0]?.emailAddress))}<br>
+      <b>목록 방식</b> 기본 ${esc(String(probe.std))} · 단순 ${esc(String(probe.plain))} · 전체 ${esc(String(probe.all))} · v2 ${esc(String(probe.v2))} → 사용: ${esc(sync.listMode||'std')}<br><b>권한</b> ${esc(scopes)}<br>
       <b>내 ID</b> ${esc((meId()||'').slice(-5))} · 로그인 ${esc(short(sync.acct))}<br>
       <b>드라이브 파일</b> 모두 ${files.length}개 · 가족정보 ${fam.length} · 글 ${cnt('n_')} · 순간 ${cnt('m_')} · 사진·영상 ${cnt('media_')}<br>
       <b>가족정보</b><ul style="margin:2px 0 4px 18px;padding:0">${famTxt||'<li>없음</li>'}</ul>
