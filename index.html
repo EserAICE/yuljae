@@ -676,7 +676,11 @@ function enqueueAll(){if(!shared())return;const k=['family'];for(const n of note
   for(const m of moments){k.push('m:'+m.id);for(const id of m.media){const x=media.get(id);if(x?.thumb)k.push('t:'+id);if(x?.blob)k.push('b:'+id)}}enqueue(...k)}
 const tmo=ms=>window.AbortSignal?.timeout?AbortSignal.timeout(ms):undefined;
 // 동기화 중에는 로그인 창을 새로 열지 않아요(멈춤 방지). 로그인이 끝나 있어야 해요.
-async function dfetch(url,opt={}){if(!tokValid())throw new Error('구글 로그인이 만료됐어요. 다시 눌러 주세요.');const t=tok.t;const r=await fetch(url,{signal:/alt=media/.test(url)?undefined:tmo(90000),...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+t}});
+async function dfetch(url,opt={}){if(!tokValid())throw new Error('구글 로그인이 만료됐어요. 다시 눌러 주세요.');const t=tok.t,get=!opt.method||opt.method==='GET';let r;
+  // 인터넷이 잠깐 끊기면, 읽기 요청은 몇 번 더 시도해요.
+  for(let i=0;;i++){try{r=await fetch(url,{signal:/alt=media/.test(url)?undefined:tmo(90000),...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+t}});break}
+    catch(e){if(e?.name==='AbortError'||e?.name==='TimeoutError'){if(get&&i<2)continue;throw new Error('인터넷이 느려 응답이 없어요. 잠시 뒤 다시 동기화해요.')}
+      if(get&&i<2){await new Promise(z=>setTimeout(z,1500*(i+1)));continue}throw new Error('인터넷 연결이 불안정해 동기화하지 못했어요. 잠시 뒤 다시 시도해요.')}}
   if(r.status===401){tok=null;throw new Error('구글 로그인이 만료됐어요. 다시 눌러 주세요.')}
   if(!r.ok){let msg='';try{msg=(await r.json()).error?.message||''}catch(_){}throw new Error(`구글 드라이브 오류(${r.status}) ${msg}`)}return r}
 async function dList(q,fields){let out=[],pt='';do{const u=new URLSearchParams({q,fields:`nextPageToken,files(${fields})`,pageSize:'1000',orderBy:'modifiedTime',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});if(pt)u.set('pageToken',pt);
@@ -737,6 +741,8 @@ async function mergeRec(name,o){
   if(name==='family.json'){let ch=false;settings.members=settings.members||{};
     if((o.kidsUpd||0)>(settings.kidsUpd||0)&&o.kids?.length){settings.kids=o.kids;settings.kidsUpd=o.kidsUpd;applyKids(o.kids);ch=true}
     for(const[id,m]of Object.entries(o.members||{}))if(id!==meId()&&(!settings.members[id]||(m.upd||0)>(settings.members[id].upd||0))){settings.members[id]=m;ch=true}
+    // 받은 가족 정보에 내가 아는 사람이나 더 새 아이 정보가 빠져 있으면, 합친 내용을 다시 올려요.
+    const om=o.members||{};if(Object.entries(settings.members).some(([id,m])=>!om[id]||(om[id].upd||0)<(m.upd||0))||(o.kidsUpd||0)<(settings.kidsUpd||0))enqueue('family');
     if(ch)await dbPut('kv',settings,'settings');return ch}
   if(name.startsWith('n_')){const l=notes.get(o.id);if(l&&(l.upd||0)>=(o.upd||0))return false;notes.set(o.id,o);await dbPut('notes',o);return true}
   if(name.startsWith('m_')){const l=moments.find(x=>x.id===o.id)||tombs.get(o.id);if(l&&(l.upd||0)>=(o.upd||0))return false;
