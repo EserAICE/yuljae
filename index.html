@@ -793,6 +793,7 @@ function familyHTML(inSetup){
   if(shared()){const mem=Object.entries(settings.members||{});
     return `<section class="sec"><h2>${I.fam}가족과 함께 쓰기</h2>
     <p><span class="ok">● 가족 일기에 연결됨</span><br>구글 드라이브의 ‘${esc(sync.folderName||'')}’ 폴더에 함께 저장돼요.${sync.last?` 마지막 동기화: ${new Date(sync.last).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'})}`:''}</p>
+    ${settings.invite&&settings.invite.f!==sync.folderId?`<p class="ok">다른 가족 일기에 초대받았어요. 지금 연결된 일기에서 나와 초대받은 일기로 옮기면, 이 휴대폰의 기록도 함께 옮겨져요.</p><div class="acts"><button class="btn pri" data-act="famswitch">초대받은 가족 일기로 옮기기</button></div>`:''}
     <p>함께 쓰는 사람: ${mem.map(([id,m])=>esc(m.name||'?')+(id===meId()?' (나)':'')).join(', ')||'-'}</p>
     ${nameF}<div class="acts"><button class="btn" data-act="mynamesave">호칭 저장</button><button class="btn pri" data-act="sync">${I.cloud}지금 동기화</button></div>
     <div class="lbl">배우자 초대하기</div>
@@ -824,12 +825,14 @@ async function createFamily(){if(!readFamForm())return;const tk=getToken(true);
 async function joinFamily(){if(!readFamForm())return;const tk=getToken(true);
   try{await tk;let f=null;
     if(settings.invite?.f){try{f=await (await dfetch(DAPI+`files/${encodeURIComponent(settings.invite.f)}?fields=id,name,mimeType&supportsAllDrives=true`)).json()}catch(e){if(/로그인/.test(e.message))throw e;if(/\((403|404)\)/.test(e.message))throw new Error('가족 일기 폴더를 볼 수 없어요. 초대한 사람에게, 지금 로그인한 구글 주소로 초대해 달라고 해 주세요.');throw e}}
-    if(!f){const fs=await dList(`mimeType='${FOLDER_MIME}' and name='${FAMILY_FOLDER}' and trashed=false and sharedWithMe`,'id,name,modifiedTime');f=fs[fs.length-1]}
+    if(!f){const fs=await dList(`mimeType='${FOLDER_MIME}' and (${ALL_FOLDERS.map(n=>`name='${n}'`).join(' or ')}) and trashed=false and sharedWithMe`,'id,name,modifiedTime');f=fs[fs.length-1]}
     if(!f)throw new Error('초대받은 가족 일기를 찾지 못했어요. 초대 메일이나 링크로 앱을 열었는지 확인해 주세요.');
     const hasLocal=moments.length||[...notes.values()].some(n=>n.text?.trim());
     await connectFolder(f,hasLocal&&confirm('이 휴대폰에 이미 쓴 기록도 가족 일기에 합칠까요?'),true)}catch(e){toast(e.message,6000)}}
-const inviteLink=()=>`${location.origin}${location.pathname}?cid=${encodeURIComponent(settings.clientId||'')}&f=${encodeURIComponent(sync.folderId||'')}`;
-const inviteText=()=>`${settings.me?.name||'가족'}이(가) ‘아이 하루’ 가족 일기에 초대했어요. 휴대폰에서 이 주소를 열고 ‘가족 일기에 참여’를 눌러 주세요.\n${inviteLink()}`;
+// 한국어판·영어판이 같은 가족 일기를 함께 쓸 수 있어요.
+const ALT_ED={path:'little-days/',label:'영어판(Little Days)'},ALL_FOLDERS=['\uC544\uC774 \uD558\uB8E8 \u00B7 \uAC00\uC871 \uC77C\uAE30','Little Days \u00B7 Family diary'];
+const inviteLink=alt=>`${location.origin}${alt?location.pathname.replace(/[^/]+\/(index\.html)?$/,'')+ALT_ED.path:location.pathname}?cid=${encodeURIComponent(settings.clientId||'')}&f=${encodeURIComponent(sync.folderId||'')}`;
+const inviteText=()=>`${settings.me?.name||'가족'}이(가) ‘아이 하루’ 가족 일기에 초대했어요. 휴대폰에서 이 주소를 열고 ‘가족 일기에 참여’를 눌러 주세요.\n${inviteLink()}\n\n${ALT_ED.label}으로 쓰려면 이 주소를 여세요:\n${inviteLink(true)}`;
 function invMail(){const mail=$('#invmail')?.value.trim();if(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail||''))return mail;toast('배우자의 구글(Gmail) 주소를 먼저 적어 주세요. 그 주소에만 가족 일기 폴더가 공유돼요.',5000);$('#invmail')?.focus();return null}
 async function grantFolder(mail,notify){await dfetch(DAPI+`files/${sync.folderId}/permissions?sendNotificationEmail=${notify}&supportsAllDrives=true${notify?'&emailMessage='+encodeURIComponent(inviteText()):''}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'user',role:'writer',emailAddress:mail})})}
 async function inviteSpouse(){const mail=invMail();if(!mail)return;const tk=getToken(true);
@@ -944,6 +947,7 @@ document.addEventListener('click',async e=>{
     case 'faminvite':inviteSpouse();break;
     case 'famshare':shareInvite();break;
     case 'mynamesave':{const v=$('#myname').value.trim();if(!v)return toast('내 호칭을 적어 주세요. (예: 엄마)');settings.me.name=v;settings.members=settings.members||{};settings.members[meId()]={name:v,upd:Date.now()};await dbPut('kv',settings,'settings');enqueue('family');toast('저장했어요.');break}
+    case 'famswitch':{const tk=getToken(true).catch(e=>e);if(confirm('지금 가족 일기와의 연결을 끊고 초대받은 가족 일기에 참여할까요? 이 휴대폰의 기록은 그대로 남아요.')){await tk;const old=sync;sync={};await joinFamily();if(!shared()){sync=old;await saveSync()}render()}break}
     case 'famleave':if(confirm('이 휴대폰의 공유를 끊을까요? 이미 받은 기록은 이 휴대폰에 남아요.')){sync={};await dbPut('kv',sync,'sync');render();toast('공유를 끊었어요.')}break;
     case 'kcount':{const n=+b.dataset.n;while(draft.length<n)draft.push(newKid());draft.length=n;redrawKids();break}
     case 'backup':backup();break;
@@ -973,9 +977,9 @@ async function loadAll(){
 (async()=>{
   try{db=await openDB();await loadAll()}catch(e){sv().innerHTML=`<div class="empty">저장 공간을 열 수 없어요.<br>${esc(e.message)}<br>(시크릿 모드에서는 쓸 수 없어요)</div>`;return}
   const qp=new URLSearchParams(location.search);
-  if(qp.get('cid')){settings.clientId=qp.get('cid');if(qp.get('f')&&!shared())settings.invite={f:qp.get('f')};await dbPut('kv',settings,'settings')}
+  if(qp.get('cid')){settings.clientId=qp.get('cid');if(qp.get('f')&&qp.get('f')!==sync.folderId)settings.invite={f:qp.get('f')};await dbPut('kv',settings,'settings')}
   if(settings.clientId&&navigator.onLine)loadGIS().catch(()=>{});
-  history.replaceState(null,'',location.pathname+(location.hash||'#today'));
+  history.replaceState(null,'',location.pathname+(qp.get('f')&&settings.invite&&KL.length?'#settings':(location.hash||'#today')));
   route();
   if(shared()){syncSt='login';updateBadge();syncNow(false)}
   setInterval(()=>{if(shared()&&tokValid()&&document.visibilityState==='visible')syncNow(false)},45000);

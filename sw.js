@@ -1,5 +1,5 @@
 // 아이 하루 — 오프라인 서비스 워커. 앱을 고치면 VERSION을 올려 주세요.
-const VERSION = 'yuljae-v11';
+const VERSION = 'yuljae-v12';
 const SHELL = ['./', './index.html', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 
