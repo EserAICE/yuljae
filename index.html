@@ -816,6 +816,7 @@ function familyHTML(inSetup){
     <p>로그인한 구글 계정: <b>${esc(sync.acct||'-')}</b>${sync.lastErr?`<br><span style="color:#c0392b">마지막 오류: ${esc(sync.lastErr)}</span>`:''}<br>이 휴대폰의 글: 내 글 ${[...notes.values()].filter(n=>n.by===meId()&&n.text?.trim()).length}개 · 함께 쓰는 사람의 글 ${[...notes.values()].filter(n=>n.by!==meId()&&n.text?.trim()).length}개</p>
     ${nameF}<div class="acts"><button class="btn" data-act="mynamesave">호칭 저장</button><button class="btn pri" data-act="sync">${I.cloud}지금 동기화</button></div>
     <div class="acts"><button class="btn" data-act="acctswitch">다른 구글 계정으로 로그인</button><button class="btn" data-act="resync">전체 다시 맞추기</button></div>
+    <div class="acts"><button class="btn" data-act="syncdiag">동기화 점검</button></div><div id="diag"></div>
     <div class="lbl">배우자 초대하기</div>
     <label class="fld"><span>배우자의 구글(Gmail) 주소</span><input id="invmail" type="email" placeholder="name@gmail.com" autocomplete="off"></label>
     <div class="acts"><button class="btn pri" data-act="faminvite">초대 메일 보내기</button><button class="btn" data-act="famshare">초대 링크 보내기</button></div>
@@ -842,6 +843,25 @@ async function connectFolder(f,mergeLocal,joining){
 async function createFamily(){if(!readFamForm())return;const tk=getToken(true);
   try{await tk;const f=await (await dfetch(DAPI+'files?fields=id,name&supportsAllDrives=true',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:FAMILY_FOLDER,mimeType:FOLDER_MIME})})).json();
     await connectFolder(f,true,false)}catch(e){toast('가족 일기를 만들지 못했어요: '+e.message,5000)}}
+// 동기화 점검: 구글 드라이브에 실제로 있는 파일과 이 휴대폰이 받은 것을 나란히 보여 줘요.
+async function syncDiag(){const box=$('#diag');if(!box)return;box.innerHTML='<p>확인하는 중…</p>';
+  try{await getToken(true);
+    const fo=await (await dfetch(DAPI+'files/'+encodeURIComponent(sync.folderId)+'?fields=id,name,owners(emailAddress)&supportsAllDrives=true')).json();
+    const files=await dList(`'${sync.folderId}' in parents and trashed=false`,'id,name,modifiedTime,lastModifyingUser(emailAddress)');
+    const short=e=>(e||'?').split('@')[0],tm=t=>new Date(t).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'});
+    const fam=files.filter(f=>f.name==='family.json');let famTxt='';
+    for(const f of fam){try{const o=await (await dGet(f.id)).json();famTxt+=`<li>family.json (${esc(f.id.slice(-5))}, ${esc(short(f.lastModifyingUser?.emailAddress))}, ${tm(f.modifiedTime)}): ${Object.entries(o.members||{}).map(([id,m])=>esc((m.name||'?')+'='+id.slice(-5))).join(', ')}</li>`}catch(e){famTxt+=`<li>family.json 읽기 실패: ${esc(e.message)}</li>`}}
+    const ns=files.filter(f=>f.name.startsWith('n_'));
+    const rows=ns.map(f=>{const id=f.name.slice(2,-5),loc=notes.get(id),au=id.split('_').pop();
+      return `<li>${esc(id.slice(0,10))} ${esc(id.split('_')[1])} · 쓴 사람 ${esc(au.slice(-5))} · ${esc(short(f.lastModifyingUser?.emailAddress))} ${tm(f.modifiedTime)} · ${sync.seen[f.name]===f.modifiedTime?'받음':'<b style="color:#c0392b">안 받음</b>'}${loc?.text?.trim()?'':' · <b style="color:#c0392b">휴대폰에 없음</b>'}</li>`}).join('');
+    const cnt=p=>files.filter(f=>f.name.startsWith(p)).length;
+    box.innerHTML=`<div style="font-size:12.5px;line-height:1.55;background:var(--soft,#0001);border-radius:12px;padding:10px 12px;margin-top:8px;word-break:break-all">
+      <b>폴더</b> ${esc(fo.name||'')} · 코드 ${esc(String(fo.id).slice(-6))} · 소유자 ${esc(short(fo.owners?.[0]?.emailAddress))}<br>
+      <b>내 ID</b> ${esc((meId()||'').slice(-5))} · 로그인 ${esc(short(sync.acct))}<br>
+      <b>드라이브 파일</b> 모두 ${files.length}개 · 가족정보 ${fam.length} · 글 ${cnt('n_')} · 순간 ${cnt('m_')} · 사진·영상 ${cnt('media_')}<br>
+      <b>가족정보</b><ul style="margin:2px 0 4px 18px;padding:0">${famTxt||'<li>없음</li>'}</ul>
+      <b>글 파일</b><ul style="margin:2px 0 0 18px;padding:0">${rows||'<li>없음</li>'}</ul></div>`}
+  catch(e){box.innerHTML=`<p style="color:#c0392b">점검하지 못했어요: ${esc(e.message)}</p>`}}
 async function joinFamily(){if(!readFamForm())return;const tk=getToken(true);
   try{await tk;let f=null;
     if(settings.invite?.f){try{f=await (await dfetch(DAPI+`files/${encodeURIComponent(settings.invite.f)}?fields=id,name,mimeType&supportsAllDrives=true`)).json()}catch(e){if(/로그인/.test(e.message))throw e;if(/\((403|404)\)/.test(e.message))throw new Error('가족 일기 폴더를 볼 수 없어요. 초대한 사람에게, 지금 로그인한 구글 주소로 초대해 달라고 해 주세요.');throw e}}
@@ -970,6 +990,7 @@ document.addEventListener('click',async e=>{
     case 'famswitch':{const tk=getToken(true).catch(e=>e);if(confirm('지금 가족 일기와의 연결을 끊고 초대받은 가족 일기에 참여할까요? 이 휴대폰의 기록은 그대로 남아요.')){await tk;const old=sync;sync={};await joinFamily();if(!shared()){sync=old;await saveSync()}render()}break}
     case 'acctswitch':tok=null;pickAcct=true;sync.acct='';syncNow(true).then(()=>{if(view==='settings')render()});break;
     case 'resync':sync.seen={};enqueueMine();syncNow(true).then(()=>{render();if(!sync.lastErr)toast('내 기록을 다시 올리고, 가족 일기를 전체 다시 받았어요.')});break;
+    case 'syncdiag':syncDiag();break;
     case 'famleave':if(confirm('이 휴대폰의 공유를 끊을까요? 이미 받은 기록은 이 휴대폰에 남아요.')){sync={};await dbPut('kv',sync,'sync');render();toast('공유를 끊었어요.')}break;
     case 'kcount':{const n=+b.dataset.n;while(draft.length<n)draft.push(newKid());draft.length=n;redrawKids();break}
     case 'backup':backup();break;
