@@ -708,15 +708,25 @@ async function dUploadBig(name,blob,type,fileId,meta,q){const size=blob.size,CH=
 const dGet=id=>dfetch(DAPI+'files/'+id+'?alt=media&supportsAllDrives=true');
 const jblob=o=>new Blob([JSON.stringify(o)],{type:'application/json'});
 const rank=k=>k==='family'?0:{n:1,m:2,x:3,t:4,b:5}[k[0]]??6;
+// 큰 동영상은 따로 천천히 올려요. 그동안에도 글·사진 동기화는 계속돼요.
+const isBig=k=>k[0]==='b'&&(media.get(k.slice(2))?.blob?.size||0)>4e6;
+let bigRun=null,bigErr=null;
+function bigLane(){if(bigRun)return bigRun;bigErr=null;bigRun=(async()=>{try{
+    for(;;){const key=(sync.out||[]).find(isBig);if(!key||!shared())break;const id=key.slice(2),rec=media.get(id),nm='media_'+id;
+      if(rec?.blob&&!sync.ids[nm]){const r=await dUpload(nm,rec.blob,rec.type||rec.blob.type||'application/octet-stream',null);
+        sync.ids[nm]=r.id;sync.seen[nm]=r.modifiedTime;rec.fileId=r.id;await dbPut('media',rec)}
+      sync.out=sync.out.filter(x=>x!==key);await saveSync();updateBadge()}}
+  catch(e){bigErr=e.message}finally{bigRun=null;upProg=null;updateBadge()}})();return bigRun}
 async function push(){
-  while(sync.out?.length){const key=sync.out.reduce((a,b)=>rank(b)<rank(a)?b:a),[kind,...rest]=key.split(':'),id=rest.join(':');let name=null,blob=null,type='application/json',rec=null;
+  for(;;){const cand=(sync.out||[]).filter(k=>!isBig(k));if(!cand.length)break;const key=cand.reduce((a,b)=>rank(b)<rank(a)?b:a),[kind,...rest]=key.split(':'),id=rest.join(':');let name=null,blob=null,type='application/json',rec=null;
     if(key==='family'){name='family.json';blob=jblob({kids:normKids(settings.kids),kidsUpd:settings.kidsUpd||0,members:settings.members||{}})}
     else if(kind==='n'){const n=notes.get(id);if(n){name=`n_${id}.json`;blob=jblob(n)}}
     else if(kind==='m'){const m=moments.find(x=>x.id===id)||tombs.get(id);if(m){name=`m_${id}.json`;blob=jblob(m.deleted?m:{...m,mm:Object.fromEntries(m.media.filter(i=>media.has(i)).map(i=>{const{kind,type,w,h,dur,taken}=media.get(i);return[i,{kind,type,w,h,dur,taken}]}))})}}
     else if(kind==='t'||kind==='b'){rec=media.get(id);const nm=(kind==='t'?'thumb_':'media_')+id,b=kind==='t'?rec?.thumb:rec?.blob;if(b&&!sync.ids[nm]){name=nm;blob=b;type=kind==='t'?'image/jpeg':(rec.type||b.type||'application/octet-stream')}}
     else if(kind==='x'){const fid=sync.ids[id];if(fid){try{await dfetch(DAPI+'files/'+fid+'?supportsAllDrives=true',{method:'DELETE'})}catch(e){if(/로그인/.test(e.message))throw e}delete sync.ids[id];delete sync.seen[id]}}
     if(name){const r=await dUpload(name,blob,type,sync.ids[name]);sync.ids[name]=r.id;sync.seen[name]=r.modifiedTime;if(kind==='b'&&rec){rec.fileId=r.id;await dbPut('media',rec)}}
-    sync.out=sync.out.filter(x=>x!==key);await saveSync();updateBadge()}}
+    sync.out=sync.out.filter(x=>x!==key);await saveSync();updateBadge()}
+  if(sync.out?.some(isBig))bigLane()}
 async function mergeRec(name,o){
   if(name==='family.json'){let ch=false;settings.members=settings.members||{};
     if((o.kidsUpd||0)>(settings.kidsUpd||0)&&o.kids?.length){settings.kids=o.kids;settings.kidsUpd=o.kidsUpd;applyKids(o.kids);ch=true}
@@ -745,9 +755,9 @@ function syncNow(interactive){
   if(!navigator.onLine){syncSt='off';updateBadge();return Promise.resolve()}
   if(!tokValid()&&!interactive){syncSt='login';updateBadge();return Promise.resolve()}
   syncing=(async()=>{const tk=getToken(true);syncSt='run';updateBadge();
-    try{await tk;const ch=await pull();await push();sync.last=Date.now();await saveSync();syncSt='idle';if(ch)afterPull()}
+    try{await tk;const ch=await pull();if(ch)afterPull();await push();sync.last=Date.now();await saveSync();syncSt='idle'}
     catch(e){syncSt=tokValid()?'err':'login';if(interactive)toast('동기화하지 못했어요: '+e.message,5000)}
-    finally{syncing=null;upProg=null;updateBadge()}})();
+    finally{syncing=null;updateBadge()}})();
   return syncing}
 function afterPull(){if(view==='setup'&&KL.length){location.hash='#today';route();return}
   if(ovs.length||document.activeElement?.matches?.('textarea.story,#sq,input')){needRender=true;refreshDots();return}render()}
@@ -774,7 +784,7 @@ function vstat(id){document.querySelectorAll(`.vl[data-vl="${id}"]`).forEach(el=
   else if(!tokValid())h=`원본 영상을 받으려면 구글 로그인이 필요해요.<br><button data-act="vget" data-id="${id}">눌러서 영상 받기</button>`;
   el.innerHTML=h})}
 function badge(){if(!shared())return '';const n=sync.out?.length||0;
-  const[t,c]=syncSt==='run'?[upProg?`동영상 올리는 중 ${upProg.pct}%`:'동기화 중','var(--k2)']:syncSt==='login'?['탭해서 동기화','var(--k0)']:syncSt==='err'?['동기화 오류','#c0392b']:syncSt==='off'?['오프라인','var(--mute)']:n?[`올릴 것 ${n}`,'var(--k2)']:['동기화됨','var(--k1)'];
+  const[t,c]=upProg&&syncSt!=='login'?[`동영상 올리는 중 ${upProg.pct}%`,'var(--k2)']:syncSt==='run'?['동기화 중','var(--k2)']:bigErr&&syncSt==='idle'?['동영상 다시 올리기','#c0392b']:syncSt==='login'?['탭해서 동기화','var(--k0)']:syncSt==='err'?['동기화 오류','#c0392b']:syncSt==='off'?['오프라인','var(--mute)']:n?[`올릴 것 ${n}`,'var(--k2)']:['동기화됨','var(--k1)'];
   return `<button class="sb" id="sb" data-act="sync" style="--c:${c}" aria-label="동기화">${I.cloud}<i></i><span>${t}</span></button>`}
 function updateBadge(){const b=$('#sb');if(b)b.outerHTML=badge()}
 function inviteBanner(){return settings.invite&&!shared()?`<div class="hi" style="--c:var(--kb)"><span class="av" style="--c:var(--kb)">♥</span><div><b>가족 일기 초대를 받았어요</b><br><span style="font-size:13px;color:var(--mute)">설정에서 ‘가족 일기에 참여’를 눌러 주세요.</span></div></div>`:''}
