@@ -590,6 +590,7 @@ const GP_SCOPE='https://www.googleapis.com/auth/photospicker.mediaitems.readonly
 const tokValid=()=>!!tok&&tok.exp>Date.now()+60000;
 let gis=null,tok=null;
 function loadGIS(){return gis||=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;s.onload=res;s.onerror=()=>{gis=null;rej(new Error('구글 로그인 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'))};document.head.append(s)})}
+let pickAcct=false;
 function getToken(drive){
   const wantDrive=!!drive||shared();
   if(tokValid()&&(tok.drive||!wantDrive))return Promise.resolve(tok.t);
@@ -597,7 +598,7 @@ function getToken(drive){
   const ask=()=>new Promise((res0,rej0)=>{const to=setTimeout(()=>rej0(new Error('구글 로그인 응답이 없어요. 다시 눌러 주세요.')),120000),res=v=>{clearTimeout(to);res0(v)},rej=e=>{clearTimeout(to);rej0(e)};const c=google.accounts.oauth2.initTokenClient({client_id:settings.clientId,scope:wantDrive?GP_SCOPE+' '+DRIVE_SCOPE:GP_SCOPE,
     callback:r=>{if(r.error)return rej(new Error(r.error_description||r.error));const hasDrive=(r.scope||'').includes(DRIVE_SCOPE);if(wantDrive&&!hasDrive)return rej(new Error('구글 드라이브 사용을 허용해 주세요. 로그인 화면에서 모든 항목에 체크해야 해요.'));tok={t:r.access_token,exp:Date.now()+(r.expires_in||3600)*1000,drive:hasDrive};res(tok.t)},
     error_callback:e=>rej(new Error(e?.type==='popup_closed'?'로그인 창이 닫혔어요.':e?.type==='popup_failed_to_open'?'로그인 창이 막혔어요. 팝업을 허용해 주세요.':(e?.message||'구글 로그인 실패')))});
-    c.requestAccessToken({prompt:''})});
+    c.requestAccessToken({prompt:pickAcct?'select_account':''});pickAcct=false});
   // 팝업이 막히지 않도록, 이미 불러 둔 경우에는 바로(같은 터치 안에서) 로그인 창을 엽니다.
   return window.google?.accounts?.oauth2?ask():loadGIS().then(ask);
 }
@@ -740,8 +741,11 @@ async function mergeRec(name,o){
     moments=moments.filter(x=>x.id!==m.id).concat(m);tombs.delete(m.id);await dbPut('moments',m);return true}
   return false}
 async function pull(){
-  const since=sync.since?new Date(Date.parse(sync.since)-6e5).toISOString():'1970-01-01T00:00:00Z';
-  const files=await dList(`'${sync.folderId}' in parents and trashed=false and modifiedTime > '${since}'`,'id,name,modifiedTime');
+  // 로그인한 계정이 가족 일기 폴더를 볼 수 있는지 먼저 확인해요. (다른 계정이면 아무것도 안 보이니까요)
+  try{await dfetch(DAPI+'files/'+encodeURIComponent(sync.folderId)+'?fields=id&supportsAllDrives=true')}
+  catch(e){if(/\((403|404)\)/.test(e.message))throw new Error(`지금 로그인한 구글 계정(${sync.acct||'?'})은 가족 일기 폴더를 볼 수 없어요. 설정 → 가족과 함께 쓰기에서 ‘다른 구글 계정으로 로그인’을 눌러 초대받은 계정을 골라 주세요.`);throw e}
+  // 날짜로 거르지 않고 폴더 전체 목록을 받아, 빠진 파일이 없게 해요.
+  const files=await dList(`'${sync.folderId}' in parents and trashed=false`,'id,name,modifiedTime');
   const order=f=>f.name==='family.json'?0:f.name.endsWith('.json')?1:2;files.sort((a,b)=>order(a)-order(b));
   let ch=false,max=sync.since||'';
   for(const f of files){sync.ids[f.name]=f.id;if(f.modifiedTime>max)max=f.modifiedTime;if(sync.seen[f.name]===f.modifiedTime)continue;
@@ -755,8 +759,9 @@ function syncNow(interactive){
   if(!navigator.onLine){syncSt='off';updateBadge();return Promise.resolve()}
   if(!tokValid()&&!interactive){syncSt='login';updateBadge();return Promise.resolve()}
   syncing=(async()=>{const tk=getToken(true);syncSt='run';updateBadge();
-    try{await tk;const ch=await pull();if(ch)afterPull();await push();sync.last=Date.now();await saveSync();syncSt='idle'}
-    catch(e){syncSt=tokValid()?'err':'login';if(interactive)toast('동기화하지 못했어요: '+e.message,5000)}
+    try{await tk;if(!sync.acct||!tok.email){try{const a=await (await dfetch(DAPI+'about?fields=user(emailAddress)')).json();tok.email=sync.acct=a.user?.emailAddress||''}catch(_){}}
+      const ch=await pull();if(ch)afterPull();await push();sync.last=Date.now();sync.lastErr='';await saveSync();syncSt='idle'}
+    catch(e){syncSt=tokValid()?'err':'login';sync.lastErr=e.message;saveSync().catch(()=>{});if(interactive)toast('동기화하지 못했어요: '+e.message,5000)}
     finally{syncing=null;updateBadge()}})();
   return syncing}
 function afterPull(){if(view==='setup'&&KL.length){location.hash='#today';route();return}
@@ -795,7 +800,9 @@ function familyHTML(inSetup){
     <p><span class="ok">● 가족 일기에 연결됨</span><br>구글 드라이브의 ‘${esc(sync.folderName||'')}’ 폴더에 함께 저장돼요.${sync.last?` 마지막 동기화: ${new Date(sync.last).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'})}`:''}</p>
     ${settings.invite&&settings.invite.f!==sync.folderId?`<p class="ok">다른 가족 일기에 초대받았어요. 지금 연결된 일기에서 나와 초대받은 일기로 옮기면, 이 휴대폰의 기록도 함께 옮겨져요.</p><div class="acts"><button class="btn pri" data-act="famswitch">초대받은 가족 일기로 옮기기</button></div>`:''}
     <p>함께 쓰는 사람: ${mem.map(([id,m])=>esc(m.name||'?')+(id===meId()?' (나)':'')).join(', ')||'-'}</p>
+    <p>로그인한 구글 계정: <b>${esc(sync.acct||'-')}</b>${sync.lastErr?`<br><span style="color:#c0392b">마지막 오류: ${esc(sync.lastErr)}</span>`:''}<br>이 휴대폰의 글: 내 글 ${[...notes.values()].filter(n=>n.by===meId()&&n.text?.trim()).length}개 · 함께 쓰는 사람의 글 ${[...notes.values()].filter(n=>n.by!==meId()&&n.text?.trim()).length}개</p>
     ${nameF}<div class="acts"><button class="btn" data-act="mynamesave">호칭 저장</button><button class="btn pri" data-act="sync">${I.cloud}지금 동기화</button></div>
+    <div class="acts"><button class="btn" data-act="acctswitch">다른 구글 계정으로 로그인</button><button class="btn" data-act="resync">전체 다시 받기</button></div>
     <div class="lbl">배우자 초대하기</div>
     <label class="fld"><span>배우자의 구글(Gmail) 주소</span><input id="invmail" type="email" placeholder="name@gmail.com" autocomplete="off"></label>
     <div class="acts"><button class="btn pri" data-act="faminvite">초대 메일 보내기</button><button class="btn" data-act="famshare">초대 링크 보내기</button></div>
@@ -948,6 +955,8 @@ document.addEventListener('click',async e=>{
     case 'famshare':shareInvite();break;
     case 'mynamesave':{const v=$('#myname').value.trim();if(!v)return toast('내 호칭을 적어 주세요. (예: 엄마)');settings.me.name=v;settings.members=settings.members||{};settings.members[meId()]={name:v,upd:Date.now()};await dbPut('kv',settings,'settings');enqueue('family');toast('저장했어요.');break}
     case 'famswitch':{const tk=getToken(true).catch(e=>e);if(confirm('지금 가족 일기와의 연결을 끊고 초대받은 가족 일기에 참여할까요? 이 휴대폰의 기록은 그대로 남아요.')){await tk;const old=sync;sync={};await joinFamily();if(!shared()){sync=old;await saveSync()}render()}break}
+    case 'acctswitch':tok=null;pickAcct=true;sync.acct='';syncNow(true).then(()=>{if(view==='settings')render()});break;
+    case 'resync':sync.seen={};syncNow(true).then(()=>{render();if(!sync.lastErr)toast('가족 일기를 전체 다시 받았어요.')});break;
     case 'famleave':if(confirm('이 휴대폰의 공유를 끊을까요? 이미 받은 기록은 이 휴대폰에 남아요.')){sync={};await dbPut('kv',sync,'sync');render();toast('공유를 끊었어요.')}break;
     case 'kcount':{const n=+b.dataset.n;while(draft.length<n)draft.push(newKid());draft.length=n;redrawKids();break}
     case 'backup':backup();break;
